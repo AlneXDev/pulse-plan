@@ -182,6 +182,7 @@
       var mode = localStorage.getItem('pulseThemeMode') || 'auto';
       var collapsed = localStorage.getItem('pulseSidebarCollapsed') === '1';
       if (remembered) document.body.classList.remove('auth-locked');
+      document.body.dataset.view = view;
       var themeButton = document.querySelector('#themeButton');
       if (themeButton) themeButton.textContent = mode === 'auto' ? '◐' : mode === 'light' ? '☼' : '☾';
       var sidebarButton = document.querySelector('#sidebarToggle');
