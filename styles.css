@@ -431,7 +431,7 @@ body.dark-mode .stat-icon, body.dark-mode .format-toolbar button { color: var(--
 .pace-banner strong { font: 700 10px 'Space Mono', monospace; letter-spacing: .04em; }
 .pace-banner small { color: #999a95; font-size: 10px; }
 .pace-banner-value { color: #f2f2ef; font: 700 11px 'Space Mono', monospace; white-space: nowrap; }
-body:not([data-view="dashboard"]) .pace-banner, body:not([data-view="dashboard"]) .today-target-panel { display: none; }
+body[data-view="notes"] .pace-banner, body[data-view="notes"] .today-target-panel { display: none; }
 .today-target-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 30px; margin: 20px 0 20px; padding: 24px 26px; color: #f3f3f0; background: var(--black); box-shadow: 0 15px 30px rgba(0,0,0,.1); }
 .today-target-copy .eyebrow { color: #9b9c97; margin-bottom: 9px; }
 .today-target-copy h2 { max-width: 680px; margin: 0; color: #f3f3f0; font: 600 31px/1.05 'Newsreader', serif; letter-spacing: -.03em; }
