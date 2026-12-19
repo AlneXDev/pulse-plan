@@ -91,7 +91,7 @@ body.sidebar-collapsed .sidebar-toggle { position: absolute; top: 31px; right: 6
 body.sidebar-collapsed .nav-link, body.sidebar-collapsed .settings-button { padding: 12px 4px; text-align: center; }
 body.sidebar-collapsed .nav-link span:first-child { width: auto; }
 
-.main-content { max-width: 1320px; width: 100%; padding: 0 46px 55px; margin: auto; }
+.main-content { max-width: 1320px; width: 100%; padding: 0 46px 55px; margin: 0 auto; }
 .topbar { height: 81px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .date-label { color: var(--muted); font: 10px 'Space Mono', monospace; text-transform: uppercase; letter-spacing: .04em; }
 .topbar-actions { display: flex; gap: 12px; align-items: center; }
