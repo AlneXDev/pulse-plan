@@ -118,24 +118,27 @@ const firebaseConfig = {
   appId: '1:1039692750417:web:4373b90a7139cd71bc2270'
 };
 let db = null;
+let auth = null;
 let cloudEnabled = false;
 if (typeof firebase !== 'undefined' && firebaseConfig.apiKey !== 'YOUR_API_KEY') {
   try {
     firebase.initializeApp(firebaseConfig);
     db = firebase.firestore();
-    cloudEnabled = true;
+    auth = typeof firebase.auth === 'function' ? firebase.auth() : null;
+    cloudEnabled = Boolean(db && auth);
   } catch (error) {
     console.warn('Cloud sync unavailable; using local browser storage.', error);
   }
 }
 
-let timerSeconds = 25 * 60;
+let selectedTimerMinutes = Number(localStorage.getItem('pulseTimerMinutes')) || 25;
+let timerSeconds = selectedTimerMinutes * 60;
 let timerRunning = false;
 let timerInterval = null;
-let selectedTimerMinutes = 25;
 let currentFilter = 'all';
 let currentSyllabusFilter = 'all';
 let authMode = hasRegisteredProfile() ? 'login' : 'register';
+let planSettings = settingsFor(null);
 
 function loadProfile() {
   const profile = profiles.find(item => item.id === activeProfileId) || profiles[0];
@@ -143,6 +146,7 @@ function loadProfile() {
   tasks = Array.isArray(profile.tasks) ? profile.tasks : [];
   chapterState = profile.chapterState || {};
   scheduleStartedAt = profile.scheduleStartedAt || isoToday;
+  planSettings = settingsFor(profile);
 }
 function persistProfiles() {
   const profile = profiles.find(item => item.id === activeProfileId);
@@ -150,44 +154,117 @@ function persistProfiles() {
   profile.tasks = tasks;
   profile.chapterState = chapterState;
   profile.scheduleStartedAt = scheduleStartedAt;
-  persistCloudProfile(profile);
+  profile.settings = planSettings;
   localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
   localStorage.setItem('pulseActiveProfile', activeProfileId);
   localStorage.setItem('pulseSyllabusVersion', syllabusVersion);
+  if (cloudEnabled && profile.secretHash) {
+    pendingSave = true;
+    setSyncStatus(navigator.onLine ? 'saving' : 'offline');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => flushCloudSave(profile.id), 700);
+  } else {
+    setSyncStatus('local');
+  }
 }
 loadProfile();
 
+function authEmail(name, secret) { return `${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}.${secretHash(String(name).trim() + String(secret))}@pulseplan.app`; }
+function authPassword(name, secret) { return `pp.${secretHash(String(name).trim() + String(secret))}${secretHash(String(secret) + String(name).trim())}.auth`; }
+function waitForAuth() { return new Promise(resolve => { let done = false; const unsubscribe = auth.onAuthStateChanged(user => { if (done) return; done = true; unsubscribe(); resolve(user); }); }); }
+function settingsFor(profile) { return { hours: Number(profile?.settings?.hours) || 0, restDays: Array.isArray(profile?.settings?.restDays) ? profile.settings.restDays : [], focus: profile?.settings?.focus || 'balanced' }; }
+let syncStatus = 'local';
+let saveTimer = null;
+let pendingSave = false;
+function setSyncStatus(status, label) {
+  syncStatus = status;
+  const element = document.querySelector('#syncStatus');
+  if (!element) return;
+  element.className = `sync-status ${status}`;
+  element.textContent = label || ({ local: 'Local only', saving: 'Saving…', synced: 'Synced ✓', offline: 'Offline — queued', conflict: 'Sync conflict' }[status] || status);
+}
 function hasRegisteredProfile() { return profiles.some(profile => profile.secret || profile.secretHash); }
 function secretHash(value) { const text = String(value); let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return (hash >>> 0).toString(36); }
 function profileDocId(name, secret) { return `aspirant_${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${secretHash(secret)}`; }
 function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, scheduleStartedAt: doc.scheduleStartedAt || isoToday }; }
 function upsertProfile(profile) { const index = profiles.findIndex(item => item.id === profile.id); if (index >= 0) profiles[index] = { ...profiles[index], ...profile }; else profiles.push(profile); }
-function persistCloudProfile(profile) {
-  if (!cloudEnabled || !profile.secretHash) return;
-  db.collection('aspirants').doc(profile.id).set({
-    name: profile.name,
-    secretHash: profile.secretHash,
-    tasks: profile.tasks || [],
-    chapterState: profile.chapterState || {},
-    scheduleStartedAt: profile.scheduleStartedAt || isoToday,
-    updatedAt: Date.now()
-  }).catch(error => console.warn('Could not save progress to the cloud.', error));
+function mergeProfiles(local, remote) {
+  const mergedTasks = [...(local.tasks || [])];
+  const known = new Set(mergedTasks.map(task => String(task.id)));
+  (remote.tasks || []).forEach(task => { if (!known.has(String(task.id))) mergedTasks.push(task); });
+  const mergedState = { ...(remote.chapterState || {}) };
+  Object.entries(local.chapterState || {}).forEach(([id, state]) => {
+    const previous = mergedState[id] || {};
+    const topics = { ...(previous.topics || {}) };
+    Object.entries(state.topics || {}).forEach(([index, done]) => { topics[index] = Boolean(topics[index] || done); });
+    mergedState[id] = { complete: Boolean(state.complete || previous.complete), topics, pyqs: Boolean(state.pyqs || previous.pyqs) };
+  });
+  return { tasks: mergedTasks, chapterState: mergedState };
 }
+async function flushCloudSave(id) {
+  if (!cloudEnabled || !navigator.onLine) { setSyncStatus('offline'); return; }
+  const profile = profiles.find(item => item.id === id);
+  if (!profile || !profile.secretHash) return;
+  let merged = false;
+  try {
+    await db.runTransaction(async transaction => {
+      const ref = db.collection('aspirants').doc(id);
+      const snapshot = await transaction.get(ref);
+      const remote = snapshot.exists ? snapshot.data() : {};
+      const remoteRev = Number(remote.rev) || 0;
+      const localRev = Number(profile.rev) || 0;
+      let payload = {
+        name: profile.name,
+        secretHash: profile.secretHash,
+        tasks: profile.tasks || [],
+        chapterState: profile.chapterState || {},
+        settings: profile.settings || planSettings,
+        scheduleStartedAt: profile.scheduleStartedAt || isoToday,
+        rev: remoteRev + 1,
+        updatedAt: Date.now()
+      };
+      if (remoteRev > localRev && snapshot.exists) {
+        const resolved = mergeProfiles(profile, remote);
+        payload = { ...payload, ...resolved };
+        profile.tasks = resolved.tasks;
+        profile.chapterState = resolved.chapterState;
+        tasks = resolved.tasks;
+        chapterState = resolved.chapterState;
+        merged = true;
+      }
+      transaction.set(ref, payload, { merge: true });
+      profile.rev = remoteRev + 1;
+    });
+    pendingSave = false;
+    setSyncStatus('synced', merged ? 'Changes merged ✓' : 'Synced ✓');
+    if (merged) render();
+  } catch (error) {
+    console.warn('Cloud save failed; will retry when online.', error);
+    setSyncStatus('offline');
+  }
+}
+window.addEventListener('online', () => { if (pendingSave) flushCloudSave(activeProfileId); });
 async function refreshCloudProfiles() {
   if (!cloudEnabled) return;
+  if (pendingSave) await flushCloudSave(activeProfileId);
   try {
     const snapshot = await db.collection('aspirants').get();
     const active = profiles.find(item => item.id === activeProfileId);
-    profiles = snapshot.docs.map(doc => toLocalProfile({ id: doc.id, ...doc.data() }));
+    const remote = snapshot.docs.filter(doc => !doc.id.startsWith('aspirant_')).map(doc => ({ ...toLocalProfile({ id: doc.id, ...doc.data() }), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0 }));
+    profiles = remote;
     if (active) {
       const current = profiles.find(item => item.id === active.id);
-      if (current) { current.tasks = tasks; current.chapterState = chapterState; }
-      else profiles.push(active);
+      if (current) {
+        current.tasks = tasks;
+        current.chapterState = chapterState;
+        current.rev = active.rev;
+      } else profiles.push(active);
     }
-    persistProfiles();
+    localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
     renderLeaderboard();
     renderCurrentUser();
-  } catch (error) { console.warn('Could not refresh shared progress.', error); }
+    setSyncStatus('synced');
+  } catch (error) { console.warn('Could not refresh shared progress.', error); setSyncStatus('offline'); }
 }
 
 const $ = (selector) => document.querySelector(selector);
@@ -224,29 +301,35 @@ async function handleAuth(event) {
   $('#authError').textContent = cloudEnabled ? 'Checking your account…' : '';
   try {
     if (cloudEnabled) {
-      const id = profileDocId(name, secret);
-      const doc = await db.collection('aspirants').doc(id).get();
+      const email = authEmail(name, secret);
+      const password = authPassword(name, secret);
       if (authMode === 'login') {
-        if (!doc.exists) { $('#authError').textContent = 'Name or secret number is incorrect.'; return; }
-        const profile = toLocalProfile({ id: doc.id, ...doc.data() });
+        const credential = await auth.signInWithEmailAndPassword(email, password);
+        const doc = await db.collection('aspirants').doc(credential.user.uid).get();
+        if (!doc.exists) { $('#authError').textContent = 'No planner data found for this account.'; await auth.signOut(); return; }
+        const profile = { ...toLocalProfile({ id: credential.user.uid, ...doc.data() }), secret, secretHash: secretHash(secret), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0 };
         upsertProfile(profile);
         unlockProfile(profile);
         return;
       }
-      if (doc.exists) { $('#authError').textContent = 'That aspirant name and secret are already registered.'; return; }
-      const profile = { id, name, secretHash: secretHash(secret), tasks: [], chapterState: {}, scheduleStartedAt: isoToday };
-      await db.collection('aspirants').doc(id).set({ ...profile, updatedAt: Date.now() });
+      const credential = await auth.createUserWithEmailAndPassword(email, password);
+      const legacy = await db.collection('aspirants').where('secretHash', '==', secretHash(secret)).get().catch(() => null);
+      const match = legacy?.docs.find(doc => doc.id.startsWith('aspirant_') && String(doc.data().name).trim().toLowerCase() === name.toLowerCase());
+      const source = match ? match.data() : {};
+      const profile = { id: credential.user.uid, name, secret, secretHash: secretHash(secret), tasks: Array.isArray(source.tasks) ? source.tasks : [], chapterState: source.chapterState || {}, settings: settingsFor(source), scheduleStartedAt: source.scheduleStartedAt || isoToday, rev: 0 };
+      await db.collection('aspirants').doc(profile.id).set({ name, secretHash: profile.secretHash, tasks: profile.tasks, chapterState: profile.chapterState, settings: profile.settings, scheduleStartedAt: profile.scheduleStartedAt, rev: 0, updatedAt: Date.now() });
+      if (match) await match.ref.delete().catch(() => {});
       upsertProfile(profile);
       unlockProfile(profile);
       return;
     }
     if (authMode === 'login') {
-      const profile = profiles.find(item => item.name === name && String(item.secret) === secret);
+      const profile = profiles.find(item => item.name.toLowerCase() === name.toLowerCase() && String(item.secret) === secret);
       if (!profile) { $('#authError').textContent = 'Name or secret number is incorrect.'; return; }
       unlockProfile(profile);
       return;
     }
-    if (profiles.some(item => item.name === name && item.secret)) { $('#authError').textContent = 'That aspirant name is already registered.'; return; }
+    if (profiles.some(item => item.name.toLowerCase() === name.toLowerCase() && item.secret)) { $('#authError').textContent = 'That aspirant name is already registered.'; return; }
     let profile = profiles.find(item => item.id === activeProfileId && !item.secret);
     if (!profile || hasRegisteredProfile()) { profile = { id: `aspirant-${Date.now()}`, name, tasks: [], chapterState: {}, scheduleStartedAt: isoToday }; profiles.push(profile); }
     profile.name = name;
@@ -256,7 +339,14 @@ async function handleAuth(event) {
     unlockProfile(profile);
   } catch (error) {
     console.warn('Authentication failed.', error);
-    $('#authError').textContent = 'Could not reach the shared account service. Try again.';
+    const messages = {
+      'auth/wrong-password': 'Name or secret number is incorrect.',
+      'auth/user-not-found': 'Name or secret number is incorrect.',
+      'auth/invalid-credential': 'Name or secret number is incorrect.',
+      'auth/email-already-in-use': 'That aspirant name and secret are already registered.',
+      'auth/invalid-email': 'That name cannot be used for an account.'
+    };
+    $('#authError').textContent = messages[error.code] || (cloudEnabled ? 'Could not reach the account service. Try again.' : 'Could not sign in.');
   } finally {
     $('#authSubmit').disabled = false;
   }
@@ -392,6 +482,9 @@ function renderTodayTarget() {
   if (!route.length && !remainingChapters().length) {
     $('#todayTargetHeadline').textContent = 'Today’s target is complete.';
     $('#todayTargetCopy').textContent = 'Your first pass is finished. Use this space for revision, mocks, and error review.';
+  } else if (!route.length && isRestDay()) {
+    $('#todayTargetHeadline').textContent = 'Rest day — no forced blocks.';
+    $('#todayTargetCopy').textContent = 'Personal tasks are still available. Your automatic route resumes tomorrow.';
   } else if (!route.length) {
     $('#todayTargetHeadline').textContent = 'Your route is being prepared.';
     $('#todayTargetCopy').textContent = 'The automatic study blocks will appear here in a moment.';
@@ -419,10 +512,11 @@ function monthLabel(month) { return new Date(`${month}-01T12:00:00`).toLocaleDat
 function chaptersDoneInMonth(month) { return chapters.filter(chapter => stateFor(chapter.id).complete && stateFor(chapter.id).completedAt && stateFor(chapter.id).completedAt.startsWith(month)).length; }
 function daysToExam() { return Math.max(1, Math.ceil((new Date(`${examDate}T14:00:00`).getTime() - Date.now()) / 86400000)); }
 function routeHoursPerDay() { const hours = remainingChapters().reduce((sum, chapter) => sum + chapter.hours, 0); return hours ? hours / daysToExam() : 0; }
-function dailyCapacityHours() { return remainingChapters().length ? Math.max(6, routeHoursPerDay()) : 0; }
+function isRestDay(date = today) { return planSettings.restDays.includes(date.getDay()); }
+function dailyCapacityHours() { return remainingChapters().length ? Math.max(1, Number(planSettings.hours) || routeHoursPerDay()) : 0; }
 function monthDaysRemaining() { const monthDate = new Date(`${isoToday.slice(0, 7)}-01T12:00:00`); const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate(); return Math.max(1, daysInMonth - today.getDate() + 1); }
 function chaptersForHours(list, budget, maxCount = 3) { if (!list.length) return []; const chosen = []; let total = 0; for (const chapter of list) { if (!chosen.length || (chosen.length < maxCount && total + chapter.hours <= budget * 1.15)) { chosen.push(chapter); total += chapter.hours; } if (total >= budget) break; } return chosen; }
-function orderedRemainingChapters() { const order = ['Physics', 'Chemistry', 'Biology']; const offset = Math.floor((Date.now() - new Date(`${examDate}T14:00:00`).getTime()) / 86400000) % 3; return remainingChapters().slice().sort((a, b) => { const aOrder = (order.indexOf(a.subject) - offset + 3) % 3; const bOrder = (order.indexOf(b.subject) - offset + 3) % 3; return aOrder - bOrder; }); }
+function orderedRemainingChapters() { const order = ['Physics', 'Chemistry', 'Biology']; const focus = planSettings.focus; const list = remainingChapters().slice(); if (focus && focus !== 'balanced') return list.sort((a, b) => (a.subject === focus ? 0 : 1) - (b.subject === focus ? 0 : 1)); const offset = Math.floor((Date.now() - new Date(`${examDate}T14:00:00`).getTime()) / 86400000) % 3; return list.sort((a, b) => { const aOrder = (order.indexOf(a.subject) - offset + 3) % 3; const bOrder = (order.indexOf(b.subject) - offset + 3) % 3; return aOrder - bOrder; }); }
 function automaticMonthlyTarget() { const list = orderedRemainingChapters(); const budget = dailyCapacityHours() * monthDaysRemaining(); return chaptersForHours(list, budget, list.length).length; }
 function ensureAutomaticSchedule() {
   let changed = false;
@@ -433,7 +527,7 @@ function ensureAutomaticSchedule() {
   });
   tasks = tasks.filter(task => !task.archived);
   const hasSystemToday = tasks.some(task => task.system && task.date === isoToday);
-  if (!hasSystemToday && remainingChapters().length) {
+  if (!hasSystemToday && remainingChapters().length && !isRestDay()) {
     const route = buildDailyRoute();
     route.forEach((item, index) => tasks.push({ id: `system-${Date.now()}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false }));
     if (route.length) changed = true;
@@ -510,8 +604,17 @@ function renderCurrentUser() {
 function profileStats(profile) {
   const profileState = profile.chapterState || {};
   const complete = chapters.filter(chapter => profileState[chapter.id]?.complete).length;
+  const topicTotal = chapters.reduce((sum, chapter) => sum + chapter.topics.length, 0) + chapters.length;
+  const topicDone = chapters.reduce((sum, chapter) => {
+    const state = profileState[chapter.id] || {};
+    return sum + chapter.topics.filter((_, index) => state.topics?.[index]).length + (state.pyqs ? 1 : 0);
+  }, 0);
+  const inProgress = chapters.filter(chapter => {
+    const state = profileState[chapter.id] || {};
+    return !state.complete && (chapter.topics.some((_, index) => state.topics?.[index]) || state.pyqs);
+  }).length;
   const minutes = (profile.tasks || []).filter(task => task.done).reduce((sum, task) => sum + (Number(task.duration) || 0), 0);
-  return { complete, minutes, percent: Math.round(complete / chapters.length * 100) };
+  return { complete, inProgress, minutes, percent: Math.round(complete / chapters.length * 100), weighted: topicTotal ? Math.round(topicDone / topicTotal * 100) : 0 };
 }
 function renderLeaderboard() {
   const ranked = profiles.map(profile => ({ profile, stats: profileStats(profile) })).sort((a, b) => b.stats.complete - a.stats.complete || b.stats.minutes - a.stats.minutes);
@@ -522,11 +625,12 @@ function renderLeaderboard() {
     const note = profile.id === activeProfileId ? 'Current aspirant' : gap > 0 ? `${gap} chapters ahead of you` : gap < 0 ? `${Math.abs(gap)} chapters behind you` : 'Same chapter count';
     const detail = ['Physics', 'Chemistry', 'Biology'].map(subject => {
       const list = chapters.filter(chapter => chapter.subject === subject);
-      const done = list.filter(chapter => profile.chapterState?.[chapter.id]?.complete).length;
-      const percent = list.length ? Math.round(done / list.length * 100) : 0;
+      const total = list.reduce((sum, chapter) => sum + chapter.topics.length + 1, 0);
+      const done = list.reduce((sum, chapter) => { const state = profile.chapterState?.[chapter.id] || {}; return sum + chapter.topics.filter((_, i) => state.topics?.[i]).length + (state.pyqs ? 1 : 0); }, 0);
+      const percent = total ? Math.round(done / total * 100) : 0;
       return `<div class="progress-line"><span>${subject}</span><div class="subject-bar"><i style="width:${percent}%"></i></div><strong>${percent}%</strong></div>`;
     }).join('');
-    return `<details class="leader-row ${profile.id === activeProfileId ? 'is-active' : ''}"><summary><div class="rank-number">${String(index + 1).padStart(2, '0')}</div><div class="leader-main"><div class="leader-top"><strong>${escapeHtml(profile.name)}</strong><span>${stats.complete}/${chapters.length} chapters</span></div><div class="leader-bar"><i style="width:${stats.percent}%"></i></div><small>${note} · ${stats.minutes ? `${(stats.minutes / 60).toFixed(1)}h logged` : 'no logged study time'}</small></div><span class="leader-status">${profile.id === activeProfileId ? 'Current' : cloudEnabled ? 'View' : 'Locked'}</span></summary><div class="leader-detail"><span class="detail-hint">SUBJECT COVERAGE · TAP ROW TO CLOSE</span>${detail}</div></details>`;
+    return `<details class="leader-row ${profile.id === activeProfileId ? 'is-active' : ''}"><summary><div class="rank-number">${String(index + 1).padStart(2, '0')}</div><div class="leader-main"><div class="leader-top"><strong>${escapeHtml(profile.name)}</strong><span>${stats.weighted}% covered</span></div><div class="leader-bar"><i style="width:${stats.weighted}%"></i></div><small>${note} · ${stats.complete} done · ${stats.inProgress} in progress · ${stats.minutes ? `${(stats.minutes / 60).toFixed(1)}h logged` : 'no logged study time'}</small></div><span class="leader-status">${profile.id === activeProfileId ? 'Current' : cloudEnabled ? 'View' : 'Locked'}</span></summary><div class="leader-detail"><span class="detail-hint">SUBJECT COVERAGE · TAP ROW TO CLOSE</span>${detail}</div></details>`;
   }).join('') + (ranked.length <= 1 ? `<div class="empty-state">${cloudEnabled ? 'Open this site on your friend’s device and register there — their progress will appear here automatically.' : 'Register another aspirant to compare real progress in this browser.'}</div>` : '');
 }
 function addProfile() { showAuth('register'); }
@@ -541,15 +645,15 @@ $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', 
 $('#addUserButtonPage').addEventListener('click', addProfile);
 $('#authForm').addEventListener('submit', handleAuth);
 $('#authSwitch').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
-$('#logoutButton').addEventListener('click', () => { localStorage.removeItem('pulseAuthId'); showAuth(hasRegisteredProfile() ? 'login' : 'register'); });
+$('#logoutButton').addEventListener('click', async () => { if (cloudEnabled && auth.currentUser) { try { await auth.signOut(); } catch (error) { console.warn('Sign out failed.', error); } } localStorage.removeItem('pulseAuthId'); showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register'); });
 $('#refreshLeaderboardButton').addEventListener('click', () => refreshCloudProfiles());
 
 function updateTimer() { const minutes = Math.floor(timerSeconds / 60); const seconds = timerSeconds % 60; $('#timerDisplay').textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`; }
 function resetTimer() { clearInterval(timerInterval); timerRunning = false; timerSeconds = selectedTimerMinutes * 60; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = 'Ready when you are.'; updateTimer(); }
-$('#timerButton').addEventListener('click', () => { timerRunning = !timerRunning; $('#timerButton').textContent = timerRunning ? 'Pause focus' : 'Resume focus'; $('#timerStatus').textContent = timerRunning ? 'Stay with it. You’re doing great.' : 'Paused for a moment.'; if (timerRunning) timerInterval = setInterval(() => { if (timerSeconds <= 0) { clearInterval(timerInterval); timerRunning = false; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = 'Session complete. Take a short break!'; return; } timerSeconds--; updateTimer(); }, 1000); else clearInterval(timerInterval); });
+$('#timerButton').addEventListener('click', () => { timerRunning = !timerRunning; $('#timerButton').textContent = timerRunning ? 'Pause focus' : 'Resume focus'; $('#timerStatus').textContent = timerRunning ? 'Stay with it. You’re doing great.' : 'Paused for a moment.'; if (timerRunning) timerInterval = setInterval(() => { if (timerSeconds <= 0) { clearInterval(timerInterval); timerRunning = false; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = `${selectedTimerMinutes}-minute session logged. Take a short break!`; tasks.push({ id: `focus-${Date.now()}`, title: `Focus session — ${selectedTimerMinutes} min`, subject: 'Focus', duration: selectedTimerMinutes, date: isoToday, done: true, system: false }); save(); render(); return; } timerSeconds--; updateTimer(); }, 1000); else clearInterval(timerInterval); });
 $('#resetTimerButton').addEventListener('click', resetTimer);
-$$('.preset').forEach(preset => preset.addEventListener('click', () => { $$('.preset').forEach(item => item.classList.remove('active')); preset.classList.add('active'); selectedTimerMinutes = Number(preset.dataset.minutes); $('#customTimerMinutes').value = ''; resetTimer(); }));
-$('#applyTimerButton').addEventListener('click', () => { const minutes = Number($('#customTimerMinutes').value); if (!minutes || minutes < 1 || minutes > 180) return; selectedTimerMinutes = Math.round(minutes); $$('.preset').forEach(item => item.classList.remove('active')); resetTimer(); $('#timerStatus').textContent = `${selectedTimerMinutes}-minute focus ready.`; });
+$$('.preset').forEach(preset => preset.addEventListener('click', () => { $$('.preset').forEach(item => item.classList.remove('active')); preset.classList.add('active'); selectedTimerMinutes = Number(preset.dataset.minutes); localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes)); $('#customTimerMinutes').value = ''; resetTimer(); }));
+$('#applyTimerButton').addEventListener('click', () => { const minutes = Number($('#customTimerMinutes').value); if (!minutes || minutes < 1 || minutes > 180) return; selectedTimerMinutes = Math.round(minutes); localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes)); $$('.preset').forEach(item => item.classList.remove('active')); resetTimer(); $('#timerStatus').textContent = `${selectedTimerMinutes}-minute focus ready.`; });
 
 function updateCountdown() { const target = new Date(`${examDate}T14:00:00`).getTime(); const remaining = Math.max(0, target - Date.now()); const days = Math.floor(remaining / 86400000); const hours = Math.floor((remaining % 86400000) / 3600000); const minutes = Math.floor((remaining % 3600000) / 60000); const seconds = Math.floor((remaining % 60000) / 1000); $('#daysLeft').textContent = days; setCountdownUnit('#hoursLeft', String(hours).padStart(2, '0')); setCountdownUnit('#minutesLeft', String(minutes).padStart(2, '0')); setCountdownUnit('#secondsLeft', String(seconds).padStart(2, '0')); }
 function setCountdownUnit(selector, value) { const element = $(selector); if (element.textContent === value) return; element.textContent = value; element.classList.remove('is-ticking'); void element.offsetWidth; element.classList.add('is-ticking'); }
@@ -559,40 +663,141 @@ $('#daysLeft').addEventListener('click', setExamDate);
 $('#addDailyPlanButton').addEventListener('click', () => { ensureAutomaticSchedule(); render(); $('#addDailyPlanButton').textContent = 'Automatic route refreshed ✓'; setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 1800); });
 $('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspirant’s tasks, chapter checklist, goals, and progress?')) { tasks = []; chapterState = {}; scheduleStartedAt = isoToday; persistProfiles(); render(); } });
 $('#themeButton').addEventListener('click', () => { document.body.classList.toggle('soft-mode'); });
+function openSettings() {
+  $('#settingHours').value = planSettings.hours || '';
+  $$('[data-rest-day]').forEach(input => { input.checked = planSettings.restDays.includes(Number(input.dataset.restDay)); });
+  $('#settingFocus').value = planSettings.focus || 'balanced';
+  $('#settingsNote').textContent = cloudEnabled ? 'Saved with this aspirant and synced.' : 'Saved in this browser.';
+  $('#settingsDialog').showModal();
+}
+$('#settingsButton').addEventListener('click', openSettings);
+$('#closeSettings').addEventListener('click', () => $('#settingsDialog').close());
+$('#saveSettingsButton').addEventListener('click', () => {
+  const hours = Number($('#settingHours').value);
+  planSettings = { hours: hours >= 1 && hours <= 16 ? hours : 0, restDays: $$('[data-rest-day]').filter(input => input.checked).map(input => Number(input.dataset.restDay)), focus: $('#settingFocus').value };
+  save(); render();
+  $('#settingsNote').textContent = 'Settings saved.';
+});
+$('#exportButton').addEventListener('click', () => {
+  const profile = profiles.find(item => item.id === activeProfileId);
+  const data = { app: 'Pulse Plan', exportedAt: new Date().toISOString(), name: profile?.name || 'Aspirant', tasks, chapterState, scheduleStartedAt, settings: planSettings };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url; link.download = `pulse-plan-${isoToday}.json`; link.click();
+  URL.revokeObjectURL(url);
+  $('#settingsNote').textContent = 'Backup downloaded.';
+});
+$('#importButton').addEventListener('click', () => $('#importFile').click());
+$('#importFile').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data.tasks) || !data.chapterState || typeof data.chapterState !== 'object') throw new Error('Invalid backup');
+    tasks = data.tasks;
+    chapterState = data.chapterState;
+    scheduleStartedAt = data.scheduleStartedAt || isoToday;
+    planSettings = settingsFor({ settings: data.settings });
+    save(); render();
+    $('#settingsNote').textContent = 'Backup restored.';
+  } catch (error) { $('#settingsNote').textContent = 'Could not read that backup.'; }
+  event.target.value = '';
+});
+$('#changeSecretButton').addEventListener('click', async () => {
+  const profile = profiles.find(item => item.id === activeProfileId);
+  const next = prompt('Enter your new secret:');
+  if (!next || !profile) return;
+  try {
+    if (cloudEnabled && auth.currentUser) {
+      await auth.currentUser.updateEmail(authEmail(profile.name, next));
+      await auth.currentUser.updatePassword(authPassword(profile.name, next));
+    }
+    profile.secret = next;
+    profile.secretHash = secretHash(next);
+    save();
+    $('#settingsNote').textContent = 'Secret updated. Log in with it next time.';
+  } catch (error) {
+    console.warn('Secret change failed.', error);
+    $('#settingsNote').textContent = error.code === 'auth/requires-recent-login' ? 'Log out and back in first, then try again.' : 'Could not change the secret.';
+  }
+});
+$('#deleteAccountButton').addEventListener('click', async () => {
+  if (!confirm('Delete this aspirant’s account and all of its progress? This cannot be undone.')) return;
+  try {
+    if (cloudEnabled && auth.currentUser) {
+      await db.collection('aspirants').doc(auth.currentUser.uid).delete();
+      await auth.currentUser.delete();
+    }
+    profiles = profiles.filter(item => item.id !== activeProfileId);
+    tasks = []; chapterState = {};
+    localStorage.removeItem('pulseAuthId');
+    $('#settingsDialog').close();
+    showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register');
+    render();
+  } catch (error) {
+    console.warn('Delete account failed.', error);
+    $('#settingsNote').textContent = error.code === 'auth/requires-recent-login' ? 'Log out and back in first, then try again.' : 'Could not delete the account.';
+  }
+});
 function checkForNewDay() { const liveToday = new Date(); const liveIso = new Date(liveToday.getTime() - liveToday.getTimezoneOffset() * 60000).toISOString().slice(0, 10); if (liveIso !== isoToday) { today = liveToday; isoToday = liveIso; ensureAutomaticSchedule(); render(); } }
 
+function sharedProfileFromDoc(doc) { return { ...toLocalProfile({ id: doc.id, ...doc.data() }), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0 }; }
+async function migrateLegacyAccounts(localProfiles) {
+  let migrated = false;
+  for (const profile of localProfiles) {
+    if (!profile.secret || profile.uidMigrated) continue;
+    const email = authEmail(profile.name, profile.secret);
+    const password = authPassword(profile.name, profile.secret);
+    let uid;
+    try {
+      uid = (await auth.createUserWithEmailAndPassword(email, password)).user.uid;
+    } catch (error) {
+      if (error.code !== 'auth/email-already-in-use') continue;
+      uid = (await auth.signInWithEmailAndPassword(email, password)).user.uid;
+    }
+    await db.collection('aspirants').doc(uid).set({
+      name: profile.name,
+      secretHash: secretHash(profile.secret),
+      tasks: Array.isArray(profile.tasks) ? profile.tasks : [],
+      chapterState: profile.chapterState || {},
+      settings: settingsFor(profile),
+      scheduleStartedAt: profile.scheduleStartedAt || isoToday,
+      rev: 0,
+      updatedAt: Date.now()
+    });
+    profile.id = uid;
+    profile.secretHash = secretHash(profile.secret);
+    profile.uidMigrated = true;
+    await db.collection('aspirants').doc(profileDocId(profile.name, profile.secret)).delete().catch(() => {});
+    migrated = true;
+  }
+  if (migrated) await auth.signOut();
+  return migrated;
+}
 async function initApp() {
+  const firebaseUser = cloudEnabled ? await waitForAuth() : null;
   if (cloudEnabled) {
     try {
-      const snapshot = await db.collection('aspirants').get();
-      const shared = snapshot.docs.map(doc => toLocalProfile({ id: doc.id, ...doc.data() }));
-      const sharedIds = new Set(shared.map(item => item.id));
-      for (const profile of profiles) {
-        if (!profile.secret && !profile.secretHash) continue;
-        const id = profile.secret ? profileDocId(profile.name, profile.secret) : profile.id;
-        if (sharedIds.has(id)) continue;
-        const payload = {
-          name: profile.name,
-          secretHash: profile.secret ? secretHash(profile.secret) : profile.secretHash,
-          tasks: Array.isArray(profile.tasks) ? profile.tasks : [],
-          chapterState: profile.chapterState || {},
-          scheduleStartedAt: profile.scheduleStartedAt || isoToday,
-          updatedAt: Date.now()
-        };
-        await db.collection('aspirants').doc(id).set(payload);
-        profile.id = id;
-        profile.secretHash = payload.secretHash;
-        shared.push(toLocalProfile({ id, ...payload }));
-        sharedIds.add(id);
+      let snapshot = await db.collection('aspirants').get();
+      let shared = snapshot.docs.filter(doc => !doc.id.startsWith('aspirant_')).map(sharedProfileFromDoc);
+      if (!firebaseUser && await migrateLegacyAccounts(profiles.slice())) {
+        snapshot = await db.collection('aspirants').get();
+        shared = snapshot.docs.filter(doc => !doc.id.startsWith('aspirant_')).map(sharedProfileFromDoc);
       }
       profiles = shared;
       localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
-    } catch (error) { console.warn('Using saved local profiles.', error); }
+      setSyncStatus('synced');
+    } catch (error) { console.warn('Using saved local profiles.', error); setSyncStatus('offline'); }
+  } else setSyncStatus('local');
+  let targetId = firebaseUser ? firebaseUser.uid : localStorage.getItem('pulseAuthId');
+  let savedAuthProfile = profiles.find(profile => profile.id === targetId);
+  if (firebaseUser && !savedAuthProfile) {
+    savedAuthProfile = { id: firebaseUser.uid, name: 'Aspirant', tasks: [], chapterState: {}, settings: settingsFor(null), scheduleStartedAt: isoToday, rev: 0, secretHash: '' };
+    profiles.push(savedAuthProfile);
+    await db.collection('aspirants').doc(firebaseUser.uid).set({ ...savedAuthProfile, updatedAt: Date.now() }).catch(() => {});
   }
-  const savedAuthId = localStorage.getItem('pulseAuthId');
-  const savedAuthProfile = profiles.find(profile => profile.id === savedAuthId && (profile.secret || profile.secretHash));
   if (savedAuthProfile) { activeProfileId = savedAuthProfile.id; loadProfile(); document.body.classList.remove('auth-locked'); }
-  else { showAuth(hasRegisteredProfile() ? 'login' : 'register'); }
+  else { showAuth(cloudEnabled ? 'login' : hasRegisteredProfile() ? 'login' : 'register'); }
   render();
   updateTimer();
 }
