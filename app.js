@@ -307,7 +307,7 @@ async function handleAuth(event) {
         const credential = await auth.signInWithEmailAndPassword(email, password);
         const doc = await db.collection('aspirants').doc(credential.user.uid).get();
         if (!doc.exists) { $('#authError').textContent = 'No planner data found for this account.'; await auth.signOut(); return; }
-        const profile = { ...toLocalProfile({ id: credential.user.uid, ...doc.data() }), secret, secretHash: secretHash(secret), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0 };
+        const profile = { ...toLocalProfile({ id: credential.user.uid, ...doc.data() }), secretHash: secretHash(secret), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0, uidMigrated: true };
         upsertProfile(profile);
         unlockProfile(profile);
         return;
@@ -316,7 +316,7 @@ async function handleAuth(event) {
       const legacy = await db.collection('aspirants').where('secretHash', '==', secretHash(secret)).get().catch(() => null);
       const match = legacy?.docs.find(doc => doc.id.startsWith('aspirant_') && String(doc.data().name).trim().toLowerCase() === name.toLowerCase());
       const source = match ? match.data() : {};
-      const profile = { id: credential.user.uid, name, secret, secretHash: secretHash(secret), tasks: Array.isArray(source.tasks) ? source.tasks : [], chapterState: source.chapterState || {}, settings: settingsFor(source), scheduleStartedAt: source.scheduleStartedAt || isoToday, rev: 0 };
+      const profile = { id: credential.user.uid, name, secretHash: secretHash(secret), tasks: Array.isArray(source.tasks) ? source.tasks : [], chapterState: source.chapterState || {}, settings: settingsFor(source), scheduleStartedAt: source.scheduleStartedAt || isoToday, rev: 0, uidMigrated: true };
       await db.collection('aspirants').doc(profile.id).set({ name, secretHash: profile.secretHash, tasks: profile.tasks, chapterState: profile.chapterState, settings: profile.settings, scheduleStartedAt: profile.scheduleStartedAt, rev: 0, updatedAt: Date.now() });
       if (match) await match.ref.delete().catch(() => {});
       upsertProfile(profile);
@@ -716,7 +716,6 @@ $('#changeSecretButton').addEventListener('click', async () => {
       await auth.currentUser.updateEmail(authEmail(profile.name, next));
       await auth.currentUser.updatePassword(authPassword(profile.name, next));
     }
-    profile.secret = next;
     profile.secretHash = secretHash(next);
     save();
     $('#settingsNote').textContent = 'Secret updated. Log in with it next time.';
@@ -729,8 +728,9 @@ $('#deleteAccountButton').addEventListener('click', async () => {
   if (!confirm('Delete this aspirant’s account and all of its progress? This cannot be undone.')) return;
   try {
     if (cloudEnabled && auth.currentUser) {
-      await db.collection('aspirants').doc(auth.currentUser.uid).delete();
+      const uid = auth.currentUser.uid;
       await auth.currentUser.delete();
+      await db.collection('aspirants').doc(uid).delete();
     }
     profiles = profiles.filter(item => item.id !== activeProfileId);
     tasks = []; chapterState = {};
@@ -745,7 +745,7 @@ $('#deleteAccountButton').addEventListener('click', async () => {
 });
 function checkForNewDay() { const liveToday = new Date(); const liveIso = new Date(liveToday.getTime() - liveToday.getTimezoneOffset() * 60000).toISOString().slice(0, 10); if (liveIso !== isoToday) { today = liveToday; isoToday = liveIso; ensureAutomaticSchedule(); render(); } }
 
-function sharedProfileFromDoc(doc) { return { ...toLocalProfile({ id: doc.id, ...doc.data() }), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0 }; }
+function sharedProfileFromDoc(doc) { return { ...toLocalProfile({ id: doc.id, ...doc.data() }), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0, uidMigrated: true }; }
 async function migrateLegacyAccounts(localProfiles) {
   let migrated = false;
   for (const profile of localProfiles) {
@@ -804,6 +804,8 @@ async function initApp() {
   else { showAuth(cloudEnabled ? 'login' : hasRegisteredProfile() ? 'login' : 'register'); }
   render();
   updateTimer();
+  const activePreset = $$('.preset').find(preset => Number(preset.dataset.minutes) === selectedTimerMinutes);
+  if (activePreset) { $$('.preset').forEach(preset => preset.classList.remove('active')); activePreset.classList.add('active'); }
 }
 initApp();
 setInterval(updateCountdown, 1000);
