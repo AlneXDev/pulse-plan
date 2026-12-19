@@ -314,7 +314,7 @@ function setAuthMode(mode) {
   $('#authForm').reset();
 }
 function showAuth(mode = authMode) { document.body.classList.add('auth-locked'); setAuthMode(mode); $('#authName').focus(); }
-function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); render(); if (cloudEnabled) refreshCloudProfiles(); }
+function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); applyActiveView(); render(); if (cloudEnabled) refreshCloudProfiles(); }
 async function handleAuth(event) {
   event.preventDefault();
   const name = $('#authName').value.trim();
@@ -667,7 +667,14 @@ function openTaskDialog() { $('#taskDate').value = isoToday; $('#taskDialog').sh
 ['#addTaskButton', '#addTaskButtonBottom', '#addTaskButtonPlan'].forEach(id => $(id).addEventListener('click', openTaskDialog));
 $('#closeDialog').addEventListener('click', () => $('#taskDialog').close());
 $('#taskForm').addEventListener('submit', (event) => { event.preventDefault(); tasks.push({ id: Date.now(), title: $('#taskTitle').value.trim(), subject: $('#taskSubject').value, duration: Number($('#taskDuration').value), date: $('#taskDate').value, done: false, system: false }); save(); $('#taskForm').reset(); $('#taskDialog').close(); render(); });
-$$('[data-view]').forEach(button => button.addEventListener('click', () => { const view = button.dataset.view; $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view)); $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`)); if (view === 'aspirants') refreshCloudProfiles(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
+function applyActiveView() {
+  const stored = localStorage.getItem('pulseActiveView') || 'dashboard';
+  const view = ['dashboard', 'plan', 'syllabus', 'progress', 'aspirants', 'notes'].includes(stored) ? stored : 'dashboard';
+  $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view));
+  $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
+  if (view === 'aspirants') refreshCloudProfiles();
+}
+$$('[data-view]').forEach(button => button.addEventListener('click', () => { const view = button.dataset.view; localStorage.setItem('pulseActiveView', view); $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view)); $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`)); if (view === 'aspirants') refreshCloudProfiles(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
 $$('[data-filter]').forEach(button => button.addEventListener('click', () => { currentFilter = button.dataset.filter; $$('[data-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderTasks(); }));
 $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', () => { currentSyllabusFilter = button.dataset.syllabusFilter; $$('[data-syllabus-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderSyllabus(); }));
 $('#addUserButtonPage').addEventListener('click', addProfile);
@@ -987,6 +994,7 @@ async function initApp() {
   else { showAuth(cloudEnabled ? 'login' : hasRegisteredProfile() ? 'login' : 'register'); }
   applyTheme();
   applySidebar();
+  applyActiveView();
   render();
   updateTimer();
   renderNotes();
