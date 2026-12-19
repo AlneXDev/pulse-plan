@@ -288,11 +288,12 @@ function updateGreeting() {
   const complete = list.length > 0 && list.every(task => task.done);
   let title;
   let copy;
+  const name = escapeHtml(profiles.find(item => item.id === activeProfileId)?.name || 'aspirant');
   if (hour >= 5 && hour < 12) { title = 'Good morning, <em>aspirant.</em>'; copy = 'Small, focused sessions add up to a big score.'; }
   else if (hour >= 12 && hour < 17) { title = 'Good afternoon, <em>aspirant.</em>'; copy = 'A steady session now makes the evening lighter.'; }
   else if (hour >= 17 && hour < 21) { title = 'Good evening, <em>aspirant.</em>'; copy = 'Wrap up the day’s route while it is still fresh.'; }
-  else if (complete) { title = 'Still up? <em>Take some rest.</em>'; copy = 'Your list from before midnight is done. Sleep is part of the plan.'; }
-  else { title = 'Still up? <em>Keep it short.</em>'; copy = 'Your list from before midnight still has pending blocks.'; }
+  else if (complete) { title = `Still up, ${name}? <em>Take some rest.</em>`; copy = 'Your assigned list is done. Sleep is part of the plan.'; }
+  else { title = `Still up, ${name}?`; copy = 'Your assigned list still has pending blocks. Keep it short.'; }
   $('#greetingTitle').innerHTML = title;
   $('#greetingCopy').textContent = copy;
 }
