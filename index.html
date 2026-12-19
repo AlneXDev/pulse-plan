@@ -167,6 +167,15 @@
       <p class="settings-note" id="settingsNote">Settings and data are saved with this aspirant.</p>
     </div>
   </dialog>
+  <script>
+    (function () {
+      var remembered = localStorage.getItem('pulseAuthId');
+      var view = localStorage.getItem('pulseActiveView') || 'dashboard';
+      if (remembered) document.body.classList.remove('auth-locked');
+      document.querySelectorAll('.nav-link').forEach(function (link) { link.classList.toggle('active', link.dataset.view === view); });
+      document.querySelectorAll('.view').forEach(function (section) { section.classList.toggle('active', section.id === view + 'View'); });
+    })();
+  </script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
