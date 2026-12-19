@@ -110,12 +110,12 @@ let hasCustomExamDate = Boolean(localStorage.getItem('pulseExamDate'));
 // Firebase config: replace with your own project's values to enable shared accounts.
 // Until then the app works locally in each browser exactly as before.
 const firebaseConfig = {
-  apiKey: 'YOUR_API_KEY',
-  authDomain: 'YOUR_PROJECT.firebaseapp.com',
-  projectId: 'YOUR_PROJECT_ID',
-  storageBucket: 'YOUR_PROJECT.appspot.com',
-  messagingSenderId: 'YOUR_SENDER_ID',
-  appId: 'YOUR_APP_ID'
+  apiKey: 'AIzaSyA7d94ptdbBVZe_x1wN3t8UWGF6UQHu2XM',
+  authDomain: 'pulse-plan0.firebaseapp.com',
+  projectId: 'pulse-plan0',
+  storageBucket: 'pulse-plan0.firebasestorage.app',
+  messagingSenderId: '1039692750417',
+  appId: '1:1039692750417:web:4373b90a7139cd71bc2270'
 };
 let db = null;
 let cloudEnabled = false;
