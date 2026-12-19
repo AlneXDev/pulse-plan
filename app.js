@@ -760,14 +760,22 @@ function openNote(id) {
   $('#noteTitle').value = note.title || '';
   $('#noteEditor').innerHTML = sanitizeNoteHtml(note.html || '');
   $('#noteMeta').textContent = `${note.author || 'Shared'} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN')}`;
+  $('#noteDialogTitle').textContent = 'Edit note';
   noteStatus('');
+  if (!$('#noteDialog').open) $('#noteDialog').showModal();
 }
-function newNote() {
+function resetNoteEditor() {
   activeNoteId = null;
   $('#noteTitle').value = '';
   $('#noteEditor').innerHTML = '';
-  $('#noteMeta').textContent = 'New shared note';
+  $('#noteMeta').textContent = '';
   noteStatus('');
+}
+function newNote() {
+  resetNoteEditor();
+  $('#noteMeta').textContent = 'New shared note';
+  $('#noteDialogTitle').textContent = 'New note';
+  if (!$('#noteDialog').open) $('#noteDialog').showModal();
   $('#noteTitle').focus();
 }
 async function saveNote() {
@@ -785,6 +793,7 @@ async function saveNote() {
   activeNoteId = id;
   localStorage.setItem('pulseNotes', JSON.stringify(notes));
   renderNotes();
+  if ($('#noteDialog').open) $('#noteDialog').close();
 }
 async function deleteNote() {
   if (!activeNoteId) { noteStatus('Open a note first.'); return; }
@@ -793,11 +802,9 @@ async function deleteNote() {
   notes = notes.filter(item => item.id !== activeNoteId);
   activeNoteId = null;
   localStorage.setItem('pulseNotes', JSON.stringify(notes));
-  $('#noteTitle').value = '';
-  $('#noteEditor').innerHTML = '';
-  $('#noteMeta').textContent = '';
+  resetNoteEditor();
   renderNotes();
-  noteStatus('Note deleted.');
+  if ($('#noteDialog').open) $('#noteDialog').close();
 }
 let notesMigrated = false;
 function watchNotes() {
@@ -813,10 +820,12 @@ function watchNotes() {
     } else notes = remote;
     localStorage.setItem('pulseNotes', JSON.stringify(notes));
     renderNotes();
-    if (activeNoteId && !notes.some(item => item.id === activeNoteId)) newNote();
+    if (activeNoteId && !notes.some(item => item.id === activeNoteId)) resetNoteEditor();
   }, error => console.warn('Shared notes unavailable.', error));
 }
 $('#newNoteButton').addEventListener('click', newNote);
+$('#closeNoteDialog').addEventListener('click', () => $('#noteDialog').close());
+$('#closeNoteButton').addEventListener('click', () => $('#noteDialog').close());
 $('#saveNoteButton').addEventListener('click', saveNote);
 $('#deleteNoteButton').addEventListener('click', deleteNote);
 $('#noteEditor').addEventListener('paste', event => {
