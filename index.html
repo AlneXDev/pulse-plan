@@ -179,7 +179,13 @@
     (function () {
       var remembered = localStorage.getItem('pulseAuthId');
       var view = localStorage.getItem('pulseActiveView') || 'dashboard';
+      var mode = localStorage.getItem('pulseThemeMode') || 'auto';
+      var collapsed = localStorage.getItem('pulseSidebarCollapsed') === '1';
       if (remembered) document.body.classList.remove('auth-locked');
+      var themeButton = document.querySelector('#themeButton');
+      if (themeButton) themeButton.textContent = mode === 'auto' ? '◐' : mode === 'light' ? '☼' : '☾';
+      var sidebarButton = document.querySelector('#sidebarToggle');
+      if (sidebarButton) sidebarButton.textContent = collapsed ? '»' : '«';
       document.querySelectorAll('.nav-link').forEach(function (link) { link.classList.toggle('active', link.dataset.view === view); });
       document.querySelectorAll('.view').forEach(function (section) { section.classList.toggle('active', section.id === view + 'View'); });
     })();
