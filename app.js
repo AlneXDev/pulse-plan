@@ -799,11 +799,18 @@ async function deleteNote() {
   renderNotes();
   noteStatus('Note deleted.');
 }
+let notesMigrated = false;
 function watchNotes() {
   if (!cloudEnabled) return;
   if (notesUnsub) notesUnsub();
-  notesUnsub = db.collection('notes').onSnapshot(snapshot => {
-    notes = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  notesUnsub = db.collection('notes').onSnapshot(async snapshot => {
+    const remote = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    if (!notesMigrated) {
+      notesMigrated = true;
+      const localOnly = notes.filter(note => !remote.some(item => item.id === note.id));
+      for (const note of localOnly) await db.collection('notes').doc(note.id).set(note).catch(error => console.warn('Could not share a saved note.', error));
+      notes = remote.concat(localOnly);
+    } else notes = remote;
     localStorage.setItem('pulseNotes', JSON.stringify(notes));
     renderNotes();
     if (activeNoteId && !notes.some(item => item.id === activeNoteId)) newNote();
@@ -887,8 +894,8 @@ $('#deleteAccountButton').addEventListener('click', async () => {
   try {
     if (cloudEnabled && auth.currentUser) {
       const uid = auth.currentUser.uid;
-      await auth.currentUser.delete();
       await db.collection('aspirants').doc(uid).delete();
+      await auth.currentUser.delete().catch(error => console.warn('Auth account removal failed.', error));
     }
     profiles = profiles.filter(item => item.id !== activeProfileId);
     tasks = []; chapterState = {};
