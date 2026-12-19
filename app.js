@@ -953,6 +953,10 @@ async function migrateLegacyAccounts(localProfiles) {
   return migrated;
 }
 async function initApp() {
+  if (cloudEnabled && firebase.auth.Auth.Persistence) {
+    try { await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); }
+    catch (error) { console.warn('Could not set persistent login.', error); }
+  }
   const firebaseUser = cloudEnabled ? await waitForAuth() : null;
   if (cloudEnabled) {
     try {
@@ -986,6 +990,17 @@ async function initApp() {
   if (activePreset) { $$('.preset').forEach(preset => preset.classList.remove('active')); activePreset.classList.add('active'); }
 }
 initApp();
+if (cloudEnabled) auth.onAuthStateChanged(user => {
+  if (!user || !document.body.classList.contains('auth-locked')) return;
+  const profile = profiles.find(item => item.id === user.uid);
+  if (!profile) return;
+  activeProfileId = profile.id;
+  localStorage.setItem('pulseAuthId', profile.id);
+  loadProfile();
+  document.body.classList.remove('auth-locked');
+  render();
+  refreshCloudProfiles();
+});
 setInterval(updateCountdown, 1000);
 setInterval(checkForNewDay, 30000);
 setInterval(refreshCloudProfiles, 20000);
