@@ -291,7 +291,7 @@ function setAuthMode(mode) {
   $('#authForm').reset();
 }
 function showAuth(mode = authMode) { document.body.classList.add('auth-locked'); setAuthMode(mode); $('#authName').focus(); }
-function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); render(); }
+function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); render(); if (cloudEnabled) refreshCloudProfiles(); }
 async function handleAuth(event) {
   event.preventDefault();
   const name = $('#authName').value.trim();
