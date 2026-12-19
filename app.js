@@ -245,7 +245,7 @@ async function flushCloudSave(id) {
 }
 window.addEventListener('online', () => { if (pendingSave) flushCloudSave(activeProfileId); });
 async function refreshCloudProfiles() {
-  if (!cloudEnabled) return;
+  if (!cloudEnabled || document.body.classList.contains('auth-locked')) return;
   if (pendingSave) await flushCloudSave(activeProfileId);
   try {
     const snapshot = await db.collection('aspirants').get();
@@ -516,7 +516,7 @@ function chaptersDoneInMonth(month) { return chapters.filter(chapter => stateFor
 function daysToExam() { return Math.max(1, Math.ceil((new Date(`${examDate}T14:00:00`).getTime() - Date.now()) / 86400000)); }
 function routeHoursPerDay() { const hours = remainingChapters().reduce((sum, chapter) => sum + chapter.hours, 0); return hours ? hours / daysToExam() : 0; }
 function isRestDay(date = today) { return planSettings.restDays.includes(date.getDay()); }
-function dailyCapacityHours() { return remainingChapters().length ? Math.max(1, Number(planSettings.hours) || routeHoursPerDay()) : 0; }
+function dailyCapacityHours() { if (!remainingChapters().length) return 0; const configured = Number(planSettings.hours); return configured > 0 ? configured : Math.max(6, routeHoursPerDay()); }
 function monthDaysRemaining() { const monthDate = new Date(`${isoToday.slice(0, 7)}-01T12:00:00`); const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate(); return Math.max(1, daysInMonth - today.getDate() + 1); }
 function chaptersForHours(list, budget, maxCount = 3) { if (!list.length) return []; const chosen = []; let total = 0; for (const chapter of list) { if (!chosen.length || (chosen.length < maxCount && total + chapter.hours <= budget * 1.15)) { chosen.push(chapter); total += chapter.hours; } if (total >= budget) break; } return chosen; }
 function orderedRemainingChapters() { const order = ['Physics', 'Chemistry', 'Biology']; const focus = planSettings.focus; const list = remainingChapters().slice(); if (focus && focus !== 'balanced') return list.sort((a, b) => (a.subject === focus ? 0 : 1) - (b.subject === focus ? 0 : 1)); const offset = Math.floor((Date.now() - new Date(`${examDate}T14:00:00`).getTime()) / 86400000) % 3; return list.sort((a, b) => { const aOrder = (order.indexOf(a.subject) - offset + 3) % 3; const bOrder = (order.indexOf(b.subject) - offset + 3) % 3; return aOrder - bOrder; }); }
