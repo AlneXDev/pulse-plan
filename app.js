@@ -344,7 +344,10 @@ async function handleAuth(event) {
       'auth/user-not-found': 'Name or secret number is incorrect.',
       'auth/invalid-credential': 'Name or secret number is incorrect.',
       'auth/email-already-in-use': 'That aspirant name and secret are already registered.',
-      'auth/invalid-email': 'That name cannot be used for an account.'
+      'auth/invalid-email': 'That name cannot be used for an account.',
+      'auth/configuration-not-found': 'Email/password sign-in is not enabled in the Firebase console yet.',
+      'auth/unauthorized-domain': 'This site’s domain is not authorized in the Firebase console yet.',
+      'auth/operation-not-allowed': 'Email/password sign-in is not enabled in the Firebase console yet.'
     };
     $('#authError').textContent = messages[error.code] || (cloudEnabled ? 'Could not reach the account service. Try again.' : 'Could not sign in.');
   } finally {
