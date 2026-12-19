@@ -610,6 +610,7 @@ function profileStats(profile) {
   const topicTotal = chapters.reduce((sum, chapter) => sum + chapter.topics.length, 0) + chapters.length;
   const topicDone = chapters.reduce((sum, chapter) => {
     const state = profileState[chapter.id] || {};
+    if (state.complete) return sum + chapter.topics.length + 1;
     return sum + chapter.topics.filter((_, index) => state.topics?.[index]).length + (state.pyqs ? 1 : 0);
   }, 0);
   const inProgress = chapters.filter(chapter => {
@@ -629,7 +630,7 @@ function renderLeaderboard() {
     const detail = ['Physics', 'Chemistry', 'Biology'].map(subject => {
       const list = chapters.filter(chapter => chapter.subject === subject);
       const total = list.reduce((sum, chapter) => sum + chapter.topics.length + 1, 0);
-      const done = list.reduce((sum, chapter) => { const state = profile.chapterState?.[chapter.id] || {}; return sum + chapter.topics.filter((_, i) => state.topics?.[i]).length + (state.pyqs ? 1 : 0); }, 0);
+      const done = list.reduce((sum, chapter) => { const state = profile.chapterState?.[chapter.id] || {}; if (state.complete) return sum + chapter.topics.length + 1; return sum + chapter.topics.filter((_, i) => state.topics?.[i]).length + (state.pyqs ? 1 : 0); }, 0);
       const percent = total ? Math.round(done / total * 100) : 0;
       return `<div class="progress-line"><span>${subject}</span><div class="subject-bar"><i style="width:${percent}%"></i></div><strong>${percent}%</strong></div>`;
     }).join('');
