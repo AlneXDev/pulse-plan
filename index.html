@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#123c34" />
+  <title>Pulse Plan — NEET Study Planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="auth-locked">
+  <div class="auth-gate" id="authGate">
+    <div class="auth-card">
+      <div class="auth-brand"><div class="brand-mark">✦</div><div><strong>pulse</strong><span>NEET planner</span></div></div>
+      <div class="auth-heading"><p class="eyebrow" id="authEyebrow">ASPIRANT LOGIN</p><h1 id="authTitle">Welcome back.</h1><p class="muted" id="authCopy">Enter your name and secret number to continue.</p></div>
+      <form id="authForm">
+        <label>Aspirant name<input id="authName" autocomplete="username" required placeholder="Your name" /></label>
+        <label>Secret number<input id="authNumber" type="password" autocomplete="current-password" required placeholder="e.g. 69" /></label>
+        <p class="auth-error" id="authError" role="alert"></p>
+        <button class="primary-button full-width" id="authSubmit" type="submit">Log in</button>
+      </form>
+      <button class="auth-switch" id="authSwitch" type="button">New aspirant? Register here</button>
+    </div>
+  </div>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <div class="brand">
+        <div class="brand-mark">✦</div>
+        <div><strong>pulse</strong><span>NEET planner</span></div>
+      </div>
+
+      <nav class="nav-links">
+        <button class="nav-link active" data-view="dashboard"><span>⌂</span> Dashboard</button>
+        <button class="nav-link" data-view="plan"><span>▣</span> My plan</button>
+        <button class="nav-link" data-view="syllabus"><span>≡</span> Syllabus</button>
+        <button class="nav-link" data-view="progress"><span>◔</span> Progress</button>
+        <button class="nav-link" data-view="aspirants"><span>↗</span> Aspirants</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="streak-card">
+          <div class="streak-icon">07</div>
+          <div><strong id="streakValue">0 day streak</strong><small>Keep the rhythm going</small></div>
+        </div>
+        <button class="settings-button" id="resetButton">↻ Reset current aspirant</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="mobile-brand"><div class="brand-mark">✦</div><strong>pulse</strong></div>
+        <div class="date-label" id="todayLabel"></div>
+        <div class="topbar-actions"><button class="icon-button" aria-label="Toggle theme" id="themeButton">☼</button><div class="user-switcher"><span class="current-user" id="currentUserName">You</span><button class="logout-button" id="logoutButton">Log out</button></div></div>
+      </header>
+      <div class="pace-banner pace-neutral" id="paceBanner"><span class="pace-signal">PACE</span><strong id="paceBannerText">SET A MONTHLY TARGET TO START THE PACE CHECK</strong><small id="paceBannerCopy">Your pace warning will appear here once you set a real goal.</small><span class="pace-banner-value" id="paceBannerValue">—</span></div>
+      <section class="today-target-panel" id="todayTargetPanel"><div class="today-target-copy"><p class="eyebrow">TODAY’S TARGET</p><h2 id="todayTargetHeadline">Calculating your required work.</h2><p id="todayTargetCopy">Your automatic route will appear here.</p></div><div class="today-target-stats"><div><strong id="todayTargetChapters">—</strong><span>chapters</span></div><div><strong id="todayTargetTopics">—</strong><span>subtopics</span></div><div><strong id="todayTargetPyqs">—</strong><span>PYQ blocks</span></div><div><strong id="todayTargetHours">—</strong><span>focused time</span></div></div></section>
+
+      <section class="view active" id="dashboardView">
+        <div class="welcome-row">
+          <div><p class="eyebrow">YOUR STUDY SPACE</p><h1>Good morning, <em>aspirant.</em></h1><p class="muted">Small, focused sessions add up to a big score.</p></div>
+          <button class="primary-button" id="addTaskButton"><span>＋</span> Add task</button>
+        </div>
+
+        <div class="stats-grid">
+          <article class="stat-card accent-card countdown-card"><div class="stat-icon">◷</div><p>NEET EXAM IN</p><div class="countdown-days"><strong id="daysLeft">—</strong><span>days</span></div><div class="countdown-clock" aria-label="Live countdown"><span class="time-unit"><b id="hoursLeft">00</b><small>HRS</small></span><i>:</i><span class="time-unit"><b id="minutesLeft">00</b><small>MIN</small></span><i>:</i><span class="time-unit"><b id="secondsLeft">00</b><small>SEC</small></span></div><small id="examDateText">Set your exam date</small></article>
+          <article class="stat-card"><div class="stat-icon green">↗</div><p>Weekly progress</p><strong id="weeklyProgress">0%</strong><div class="mini-progress"><i id="weeklyBar"></i></div></article>
+          <article class="stat-card"><div class="stat-icon peach">◒</div><p>Study time this week</p><strong id="studyTime">0h 00m</strong><small>Logged sessions only</small></article>
+           <article class="stat-card"><div class="stat-icon lavender">✓</div><p>Tasks completed</p><strong id="completedCount">0</strong><small id="taskCountText">of 0 this week</small></article>
+           <article class="stat-card compact-focus-card focus-panel"><div class="panel-heading"><div><p class="eyebrow">DEEP WORK</p><h2>Focus timer</h2></div><span class="pill">Focus</span></div><div class="timer-display" id="timerDisplay">25:00</div><p class="timer-status" id="timerStatus">Ready when you are.</p><div class="timer-controls"><button class="primary-button" id="timerButton">Start</button><button class="secondary-button" id="resetTimerButton">Reset</button></div><div class="timer-presets"><button class="preset active" data-minutes="25">25</button><button class="preset" data-minutes="50">50</button><button class="preset" data-minutes="5">Break</button></div><details class="custom-timer-details"><summary>Custom timer</summary><div class="custom-timer"><label>Custom<input id="customTimerMinutes" type="number" min="1" max="180" step="1" placeholder="min" /></label><button class="secondary-button" id="applyTimerButton">Set</button></div></details></article>
+        </div>
+
+        <div class="dashboard-goals">
+          <section class="panel monthly-goal-panel"><div class="panel-heading"><div><p class="eyebrow">AUTOMATIC MONTHLY TARGET</p><h2 id="autoGoalHeadline">Calculating your load.</h2></div><span class="pill" id="goalMonthLabel">—</span></div><p class="muted" id="autoGoalCopy">The planner is using your remaining chapters and exam date to set this target.</p><div class="auto-goal-stats"><div><strong id="autoMonthTarget">—</strong><span>chapters this month</span></div><div><strong id="autoDailyTarget">—</strong><span>today’s chapter load</span></div><div><strong id="autoDailyHours">—</strong><span>focused hours/day</span></div></div><div class="goal-progress-row"><strong id="goalProgressText">—</strong><span id="goalProgressCopy">—</span></div><div class="goal-progress"><i id="goalProgressBar"></i></div></section>
+          <section class="panel pace-panel"><div class="panel-heading"><div><p class="eyebrow">CURRENT PACE</p><h2 id="paceLabel">UNSET</h2></div><span class="pace-dot" id="paceDot"></span></div><p class="muted" id="paceCopy">Set a monthly target to see whether you are moving fast, normally, or falling behind.</p><div class="pace-meter"><i id="paceMeter"></i></div></section>
+        </div>
+        <section class="panel sprint-panel"><div class="panel-heading"><div><p class="eyebrow">3-DAY SPRINT</p><h2>Stay ahead of the next rollover.</h2></div><span class="pill">Automatic</span></div><div id="threeDayRoute" class="three-day-route"></div></section>
+
+        <div class="dashboard-grid">
+          <section class="panel today-panel">
+             <div class="panel-heading"><div><p class="eyebrow">TODAY’S REQUIRED WORK</p><h2>Your focus list</h2></div><button class="text-button" data-view="plan">View all <span>→</span></button></div>
+            <div id="todayTasks" class="task-list"></div>
+            <button class="add-row" id="addTaskButtonBottom">＋ Add a study task</button>
+          </section>
+        </div>
+
+        <section class="panel subjects-panel">
+          <div class="panel-heading"><div><p class="eyebrow">SYLLABUS SNAPSHOT</p><h2>Subject progress</h2></div><button class="text-button" data-view="progress">See progress <span>→</span></button></div>
+          <div class="subject-grid" id="subjectGrid"></div>
+        </section>
+      </section>
+
+      <section class="view" id="planView">
+        <div class="page-heading"><div><p class="eyebrow">YOUR PLAN</p><h1>Make time for what matters.</h1><p class="muted">Organise your next study moves and keep momentum visible.</p></div><button class="primary-button" id="addTaskButtonPlan">＋ Add task</button></div>
+        <section class="panel"><div class="filter-row"><div class="filter-tabs"><button class="filter active" data-filter="all">All tasks</button><button class="filter" data-filter="today">Today</button><button class="filter" data-filter="pending">Pending</button><button class="filter" data-filter="done">Completed</button></div><span class="task-total" id="planTaskTotal">0 tasks</span></div><div id="allTasks" class="plan-list"></div></section>
+      </section>
+
+      <section class="view" id="progressView">
+        <div class="page-heading"><div><p class="eyebrow">PROGRESS</p><h1>Proof of your effort.</h1><p class="muted">Every chapter you finish makes the next one lighter.</p></div></div>
+        <div class="progress-layout"><section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">LAST 7 DAYS</p><h2>Study consistency</h2></div><span class="pill green-pill">This week</span></div><div class="bar-chart" id="barChart"></div><div class="chart-labels"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div></section><section class="panel goal-panel"><p class="eyebrow">EXAM TARGET</p><h2>NEET 2027</h2><p class="muted">A steady plan beats a perfect plan.</p><div class="goal-ring"><span id="goalPercent">0%</span><small>syllabus<br/>covered</small></div><button class="secondary-button full-width" id="setDateButton">Set exam date</button></section></div>
+        <section class="panel milestones-panel"><div class="panel-heading"><div><p class="eyebrow">MILESTONES</p><h2>Subject coverage</h2></div></div><div id="progressSubjects" class="progress-subjects"></div></section>
+      </section>
+
+      <section class="view" id="syllabusView">
+        <div class="page-heading"><div><p class="eyebrow">NEET 2027 PREP</p><h1>Know exactly what is left.</h1><p class="muted">Check off chapters, topics, and PYQs as you actually finish them.</p></div><a class="source-link" href="https://neet.nta.nic.in/document/syllabus-for-neet-ug-2026-examination" target="_blank" rel="noreferrer">Open official syllabus ↗</a></div>
+        <section class="exam-strip">
+          <div class="exam-status"><p class="eyebrow">EXAM DATE</p><strong id="syllabusExamDate">2 MAY 2027</strong><span>Planning estimate · official date pending</span></div>
+          <div class="exam-facts"><div><strong>200</strong><span>questions · answer 180</span></div><div><strong>720</strong><span>marks</span></div><div><strong>3h 20m</strong><span>duration</span></div><div><strong>+4 / −1</strong><span>marking</span></div></div>
+        </section>
+        <div class="syllabus-layout">
+          <section class="panel checklist-panel"><div class="panel-heading"><div><p class="eyebrow">CHAPTER CHECKLIST</p><h2>Current syllabus map</h2></div><strong class="checklist-count" id="syllabusProgressText">0 / 80 complete</strong></div><div class="syllabus-filters"><button class="syllabus-filter active" data-syllabus-filter="all">All 80</button><button class="syllabus-filter" data-syllabus-filter="Physics">Physics 28</button><button class="syllabus-filter" data-syllabus-filter="Chemistry">Chemistry 20</button><button class="syllabus-filter" data-syllabus-filter="Biology">Biology 32</button></div><div id="syllabusChecklist" class="syllabus-list"></div></section>
+          <div class="syllabus-side">
+            <section class="panel estimate-panel"><p class="eyebrow">SMART COMPLETION ESTIMATE</p><h2 id="estimateHeadline">—</h2><p class="muted" id="estimateCopy">The finish date is calculated from your remaining syllabus and exam countdown.</p><div class="estimate-stats"><div><strong id="remainingChapters">80</strong><span>chapters left</span></div><div><strong id="remainingHours">—</strong><span>rough hours left</span></div><div><strong id="examDaysLeft">—</strong><span>days to exam</span></div></div><small class="estimate-note">The daily load adjusts automatically. Rough hours cover a first pass with notes and examples.</small></section>
+            <section class="panel daily-panel"><div class="panel-heading"><div><p class="eyebrow">TODAY’S AUTOMATIC ROUTE</p><h2>Locked chapter tasks</h2></div><span class="pill">Auto</span></div><div id="dailyPlan" class="daily-plan"></div><button class="secondary-button full-width" id="addDailyPlanButton">Refresh automatic route</button></section>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="aspirantsView">
+        <div class="page-heading"><div><p class="eyebrow">LOCAL COMPARISON</p><h1>See who is moving.</h1><p class="muted">Add real aspirants in this browser and compare completed chapters, pace, and logged study time.</p></div><button class="primary-button" id="addUserButtonPage">＋ Add aspirant</button></div>
+        <section class="panel leaderboard-panel"><div class="panel-heading"><div><p class="eyebrow">LEADERBOARD</p><h2>Progress, side by side.</h2></div><span class="pill">Actual data only</span></div><div id="leaderboardList" class="leaderboard-list"></div></section>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="taskDialog"><form method="dialog" id="taskForm"><div class="dialog-heading"><div><p class="eyebrow">NEW TASK</p><h2>Plan a study session</h2></div><button type="button" class="close-button" id="closeDialog">×</button></div><label>What will you study?<input id="taskTitle" required placeholder="e.g. Revise human physiology" /></label><div class="form-grid"><label>Subject<select id="taskSubject"><option>Biology</option><option>Chemistry</option><option>Physics</option></select></label><label>Duration<select id="taskDuration"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></label></div><label>Date<input id="taskDate" type="date" required /></label><button class="primary-button full-width" type="submit">Add to my plan</button></form></dialog>
+  <script src="app.js"></script>
+</body>
+</html>
