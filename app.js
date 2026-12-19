@@ -139,6 +139,12 @@ let currentFilter = 'all';
 let currentSyllabusFilter = 'all';
 let authMode = hasRegisteredProfile() ? 'login' : 'register';
 let planSettings = settingsFor(null);
+const storedNotes = JSON.parse(localStorage.getItem('pulseNotes') || 'null');
+let notes = Array.isArray(storedNotes) ? storedNotes : [];
+let activeNoteId = null;
+let notesUnsub = null;
+let themeMode = localStorage.getItem('pulseThemeMode') || 'auto';
+let sidebarCollapsed = localStorage.getItem('pulseSidebarCollapsed') === '1';
 
 function loadProfile() {
   const profile = profiles.find(item => item.id === activeProfileId) || profiles[0];
@@ -274,6 +280,22 @@ const saveSyllabus = () => persistProfiles();
 const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
 const formatDuration = (minutes) => Number(minutes) > 0 ? (minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` : `${minutes}m`) : 'Study block';
 const formatDate = (date) => new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+function previousIsoDate(date) { const value = new Date(`${date}T12:00:00`); value.setDate(value.getDate() - 1); return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+function updateGreeting() {
+  const hour = new Date().getHours();
+  const referenceDate = hour < 5 ? previousIsoDate(isoToday) : isoToday;
+  const list = tasks.filter(task => task.date === referenceDate);
+  const complete = list.length > 0 && list.every(task => task.done);
+  let title;
+  let copy;
+  if (hour >= 5 && hour < 12) { title = 'Good morning, <em>aspirant.</em>'; copy = 'Small, focused sessions add up to a big score.'; }
+  else if (hour >= 12 && hour < 17) { title = 'Good afternoon, <em>aspirant.</em>'; copy = 'A steady session now makes the evening lighter.'; }
+  else if (hour >= 17 && hour < 21) { title = 'Good evening, <em>aspirant.</em>'; copy = 'Wrap up the day’s route while it is still fresh.'; }
+  else if (complete) { title = 'Still up? <em>Take some rest.</em>'; copy = 'Your list from before midnight is done. Sleep is part of the plan.'; }
+  else { title = 'Still up? <em>Keep it short.</em>'; copy = 'Your list from before midnight still has pending blocks.'; }
+  $('#greetingTitle').innerHTML = title;
+  $('#greetingCopy').textContent = copy;
+}
 function currentStreak() { const doneDates = new Set(tasks.filter(task => task.done).map(task => task.date)); let streak = 0; const cursor = new Date(`${isoToday}T12:00:00`); while (doneDates.has(new Date(cursor.getTime() - cursor.getTimezoneOffset() * 60000).toISOString().slice(0, 10))) { streak++; cursor.setDate(cursor.getDate() - 1); } return streak; }
 const stateFor = (id) => chapterState[id] || { complete: false, topics: {}, pyqs: false };
 const completedChapters = () => chapters.filter(chapter => stateFor(chapter.id).complete);
@@ -360,6 +382,7 @@ function render() {
   const completedTasks = tasks.filter(task => task.done).length;
   const completedMinutes = tasks.filter(task => task.done && Number(task.duration) > 0).reduce((sum, task) => sum + Number(task.duration), 0);
   $('#todayLabel').textContent = today.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+  updateGreeting();
   $('#weeklyProgress').textContent = tasks.length ? `${Math.round(completedTasks / tasks.length * 100)}%` : '0%';
   $('#weeklyBar').style.width = tasks.length ? `${Math.round(completedTasks / tasks.length * 100)}%` : '0%';
   $('#studyTime').textContent = completedMinutes ? `${Math.floor(completedMinutes / 60)}h ${String(completedMinutes % 60).padStart(2, '0')}m` : '0h 00m';
@@ -666,7 +689,141 @@ $('#setDateButton').addEventListener('click', setExamDate);
 $('#daysLeft').addEventListener('click', setExamDate);
 $('#addDailyPlanButton').addEventListener('click', () => { ensureAutomaticSchedule(); render(); $('#addDailyPlanButton').textContent = 'Automatic route refreshed ✓'; setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 1800); });
 $('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspirant’s tasks, chapter checklist, goals, and progress?')) { tasks = []; chapterState = {}; scheduleStartedAt = isoToday; persistProfiles(); render(); } });
-$('#themeButton').addEventListener('click', () => { document.body.classList.toggle('soft-mode'); });
+function applyTheme() {
+  const hour = new Date().getHours();
+  const autoDark = hour >= 17 || hour < 5;
+  const dark = themeMode === 'dark' || (themeMode === 'auto' && autoDark);
+  document.body.classList.toggle('dark-mode', dark);
+  document.body.classList.remove('soft-mode');
+  const button = $('#themeButton');
+  button.textContent = themeMode === 'auto' ? '◐' : themeMode === 'light' ? '☼' : '☾';
+  button.title = `Theme: ${themeMode}${themeMode === 'auto' ? ' (dark 5pm–5am)' : ''}`;
+}
+$('#themeButton').addEventListener('click', () => {
+  themeMode = themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto';
+  localStorage.setItem('pulseThemeMode', themeMode);
+  applyTheme();
+});
+function applySidebar() {
+  document.body.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  const button = $('#sidebarToggle');
+  button.textContent = sidebarCollapsed ? '»' : '«';
+  button.title = sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+}
+$('#sidebarToggle').addEventListener('click', () => {
+  sidebarCollapsed = !sidebarCollapsed;
+  localStorage.setItem('pulseSidebarCollapsed', sidebarCollapsed ? '1' : '0');
+  applySidebar();
+});
+setInterval(() => { applyTheme(); updateGreeting(); }, 60000);
+
+const allowedNoteTags = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'PRE', 'CODE', 'A', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+const allowedNoteStyles = ['text-align', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'color', 'background-color', 'margin-left', 'padding-left'];
+function sanitizeNoteHtml(html) {
+  const parsed = new DOMParser().parseFromString(`<div>${String(html || '')}</div>`, 'text/html');
+  const root = parsed.body.firstChild;
+  function clean(node) {
+    [...node.childNodes].forEach(child => {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        if (!allowedNoteTags.has(child.tagName)) { child.replaceWith(...child.childNodes); return; }
+        [...child.attributes].forEach(attribute => {
+          const name = attribute.name.toLowerCase();
+          if (name === 'style') {
+            const kept = attribute.value.split(';').map(rule => rule.trim()).filter(rule => allowedNoteStyles.some(property => rule.toLowerCase().startsWith(`${property}:`)));
+            if (kept.length) child.setAttribute('style', kept.join('; ')); else child.removeAttribute('style');
+          } else if (name === 'href' && child.tagName === 'A' && /^https?:\/\//i.test(attribute.value)) {
+            child.setAttribute('href', attribute.value);
+            child.setAttribute('target', '_blank');
+            child.setAttribute('rel', 'noreferrer');
+          } else child.removeAttribute(attribute.name);
+        });
+        clean(child);
+      } else if (child.nodeType !== Node.TEXT_NODE) child.remove();
+    });
+  }
+  clean(root);
+  return root.innerHTML;
+}
+function notePlainText(html) { const holder = document.createElement('div'); holder.innerHTML = html || ''; return holder.textContent || ''; }
+function noteStatus(message) { $('#noteStatus').textContent = message; }
+function renderNotes() {
+  $('#notesMode').textContent = cloudEnabled ? 'Shared live' : 'This browser';
+  const sorted = notes.slice().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  $('#notesList').innerHTML = sorted.length ? sorted.map(note => `<div class="note-card" data-note="${escapeHtml(note.id)}"><strong>${escapeHtml(note.title || 'Untitled note')}</strong><small>${escapeHtml(note.author || 'Aspirant')} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small><div class="note-preview">${escapeHtml(notePlainText(note.html).slice(0, 140))}</div></div>`).join('') : '<div class="empty-state">No shared notes yet. Start one.</div>';
+  $$('[data-note]').forEach(card => card.addEventListener('click', () => openNote(card.dataset.note)));
+}
+function openNote(id) {
+  const note = notes.find(item => item.id === id);
+  if (!note) return;
+  activeNoteId = id;
+  $('#noteTitle').value = note.title || '';
+  $('#noteEditor').innerHTML = sanitizeNoteHtml(note.html || '');
+  $('#noteMeta').textContent = `${note.author || 'Shared'} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN')}`;
+  noteStatus('');
+}
+function newNote() {
+  activeNoteId = null;
+  $('#noteTitle').value = '';
+  $('#noteEditor').innerHTML = '';
+  $('#noteMeta').textContent = 'New shared note';
+  noteStatus('');
+  $('#noteTitle').focus();
+}
+async function saveNote() {
+  const title = $('#noteTitle').value.trim() || 'Untitled note';
+  const html = sanitizeNoteHtml($('#noteEditor').innerHTML);
+  if (!notePlainText(html).trim()) { noteStatus('Write something before saving.'); return; }
+  const id = activeNoteId || `note-${Date.now()}`;
+  const note = { id, title, html, author: profiles.find(item => item.id === activeProfileId)?.name || 'Aspirant', authorId: auth?.currentUser?.uid || null, updatedAt: Date.now() };
+  if (cloudEnabled) {
+    try { await db.collection('notes').doc(id).set(note); noteStatus('Saved and shared.'); }
+    catch (error) { console.warn('Notes save failed.', error); noteStatus('Saved here — sharing unavailable.'); }
+  } else noteStatus('Saved in this browser.');
+  const index = notes.findIndex(item => item.id === id);
+  if (index >= 0) notes[index] = note; else notes.push(note);
+  activeNoteId = id;
+  localStorage.setItem('pulseNotes', JSON.stringify(notes));
+  renderNotes();
+}
+async function deleteNote() {
+  if (!activeNoteId) { noteStatus('Open a note first.'); return; }
+  if (!confirm('Delete this note for everyone?')) return;
+  if (cloudEnabled) await db.collection('notes').doc(activeNoteId).delete().catch(error => console.warn('Note delete failed.', error));
+  notes = notes.filter(item => item.id !== activeNoteId);
+  activeNoteId = null;
+  localStorage.setItem('pulseNotes', JSON.stringify(notes));
+  $('#noteTitle').value = '';
+  $('#noteEditor').innerHTML = '';
+  $('#noteMeta').textContent = '';
+  renderNotes();
+  noteStatus('Note deleted.');
+}
+function watchNotes() {
+  if (!cloudEnabled) return;
+  if (notesUnsub) notesUnsub();
+  notesUnsub = db.collection('notes').onSnapshot(snapshot => {
+    notes = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    localStorage.setItem('pulseNotes', JSON.stringify(notes));
+    renderNotes();
+    if (activeNoteId && !notes.some(item => item.id === activeNoteId)) newNote();
+  }, error => console.warn('Shared notes unavailable.', error));
+}
+$('#newNoteButton').addEventListener('click', newNote);
+$('#saveNoteButton').addEventListener('click', saveNote);
+$('#deleteNoteButton').addEventListener('click', deleteNote);
+$('#noteEditor').addEventListener('paste', event => {
+  const html = event.clipboardData?.getData('text/html');
+  if (!html) return;
+  event.preventDefault();
+  document.execCommand('insertHTML', false, sanitizeNoteHtml(html));
+  noteStatus('Formatting preserved.');
+});
+$$('#formatToolbar button').forEach(button => {
+  button.addEventListener('mousedown', event => event.preventDefault());
+  button.addEventListener('click', () => { $('#noteEditor').focus(); document.execCommand(button.dataset.command, false, null); });
+});
+$('#noteBlock').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('formatBlock', false, event.target.value); });
+$('#noteSize').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('fontSize', false, event.target.value); });
 function openSettings() {
   $('#settingHours').value = planSettings.hours || '';
   $$('[data-rest-day]').forEach(input => { input.checked = planSettings.restDays.includes(Number(input.dataset.restDay)); });
@@ -802,8 +959,12 @@ async function initApp() {
   }
   if (savedAuthProfile) { activeProfileId = savedAuthProfile.id; loadProfile(); document.body.classList.remove('auth-locked'); }
   else { showAuth(cloudEnabled ? 'login' : hasRegisteredProfile() ? 'login' : 'register'); }
+  applyTheme();
+  applySidebar();
   render();
   updateTimer();
+  renderNotes();
+  watchNotes();
   const activePreset = $$('.preset').find(preset => Number(preset.dataset.minutes) === selectedTimerMinutes);
   if (activePreset) { $$('.preset').forEach(preset => preset.classList.remove('active')); activePreset.classList.add('active'); }
 }

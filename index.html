@@ -29,14 +29,16 @@
       <div class="brand">
         <div class="brand-mark">✦</div>
         <div><strong>pulse</strong><span>NEET planner</span></div>
+        <button class="sidebar-toggle" id="sidebarToggle" aria-label="Collapse sidebar" title="Collapse sidebar">«</button>
       </div>
 
       <nav class="nav-links">
-        <button class="nav-link active" data-view="dashboard"><span>⌂</span> Dashboard</button>
-        <button class="nav-link" data-view="plan"><span>▣</span> My plan</button>
-        <button class="nav-link" data-view="syllabus"><span>≡</span> Syllabus</button>
-        <button class="nav-link" data-view="progress"><span>◔</span> Progress</button>
-        <button class="nav-link" data-view="aspirants"><span>↗</span> Aspirants</button>
+        <button class="nav-link active" data-view="dashboard"><span>⌂</span><span class="nav-label">Dashboard</span></button>
+        <button class="nav-link" data-view="plan"><span>▣</span><span class="nav-label">My plan</span></button>
+        <button class="nav-link" data-view="syllabus"><span>≡</span><span class="nav-label">Syllabus</span></button>
+        <button class="nav-link" data-view="progress"><span>◔</span><span class="nav-label">Progress</span></button>
+        <button class="nav-link" data-view="aspirants"><span>↗</span><span class="nav-label">Aspirants</span></button>
+        <button class="nav-link" data-view="notes"><span>✎</span><span class="nav-label">Notes</span></button>
       </nav>
 
       <div class="sidebar-footer">
@@ -44,8 +46,8 @@
           <div class="streak-icon">07</div>
           <div><strong id="streakValue">0 day streak</strong><small>Keep the rhythm going</small></div>
         </div>
-        <button class="settings-button" id="settingsButton">⚙ Settings &amp; backup</button>
-        <button class="settings-button" id="resetButton">↻ Reset current aspirant</button>
+        <button class="settings-button" id="settingsButton"><span>⚙</span><span class="nav-label">Settings &amp; backup</span></button>
+        <button class="settings-button" id="resetButton"><span>↻</span><span class="nav-label">Reset current aspirant</span></button>
       </div>
     </aside>
 
@@ -53,14 +55,14 @@
       <header class="topbar">
         <div class="mobile-brand"><div class="brand-mark">✦</div><strong>pulse</strong></div>
         <div class="date-label" id="todayLabel"></div>
-        <div class="topbar-actions"><span class="sync-status" id="syncStatus">Local only</span><button class="icon-button" aria-label="Toggle theme" id="themeButton">☼</button><div class="user-switcher"><span class="current-user" id="currentUserName">You</span><button class="logout-button" id="logoutButton">Log out</button></div></div>
+        <div class="topbar-actions"><span class="sync-status" id="syncStatus">Local only</span><button class="icon-button" aria-label="Change theme mode" title="Theme: auto" id="themeButton">◐</button><div class="user-switcher"><span class="current-user" id="currentUserName">You</span><button class="logout-button" id="logoutButton">Log out</button></div></div>
       </header>
       <div class="pace-banner pace-neutral" id="paceBanner"><span class="pace-signal">PACE</span><strong id="paceBannerText">SET A MONTHLY TARGET TO START THE PACE CHECK</strong><small id="paceBannerCopy">Your pace warning will appear here once you set a real goal.</small><span class="pace-banner-value" id="paceBannerValue">—</span></div>
       <section class="today-target-panel" id="todayTargetPanel"><div class="today-target-copy"><p class="eyebrow">TODAY’S TARGET</p><h2 id="todayTargetHeadline">Calculating your required work.</h2><p id="todayTargetCopy">Your automatic route will appear here.</p></div><div class="today-target-stats"><div><strong id="todayTargetChapters">—</strong><span>chapters</span></div><div><strong id="todayTargetTopics">—</strong><span>subtopics</span></div><div><strong id="todayTargetPyqs">—</strong><span>PYQ blocks</span></div><div><strong id="todayTargetHours">—</strong><span>focused time</span></div></div></section>
 
       <section class="view active" id="dashboardView">
         <div class="welcome-row">
-          <div><p class="eyebrow">YOUR STUDY SPACE</p><h1>Good morning, <em>aspirant.</em></h1><p class="muted">Small, focused sessions add up to a big score.</p></div>
+          <div><p class="eyebrow">YOUR STUDY SPACE</p><h1 id="greetingTitle">Good morning, <em>aspirant.</em></h1><p class="muted" id="greetingCopy">Small, focused sessions add up to a big score.</p></div>
           <button class="primary-button" id="addTaskButton"><span>＋</span> Add task</button>
         </div>
 
@@ -121,6 +123,33 @@
       <section class="view" id="aspirantsView">
         <div class="page-heading"><div><p class="eyebrow">LOCAL COMPARISON</p><h1>See who is moving.</h1><p class="muted">Add real aspirants in this browser and compare completed chapters, pace, and logged study time.</p></div><button class="primary-button" id="addUserButtonPage">＋ Add aspirant</button></div>
         <section class="panel leaderboard-panel"><div class="panel-heading"><div><p class="eyebrow">LEADERBOARD</p><h2>Progress, side by side.</h2></div><div class="leader-actions"><span class="pill" id="leaderboardMode">This browser only</span><button class="text-button" id="refreshLeaderboardButton">Refresh ↻</button></div></div><div id="leaderboardList" class="leaderboard-list"></div></section>
+      </section>
+
+      <section class="view" id="notesView">
+        <div class="page-heading"><div><p class="eyebrow">SHARED NOTEBOOK</p><h1>Write it down.</h1><p class="muted">Paste from anywhere — bold, lists, alignment and headings are kept. Notes are shared with every aspirant.</p></div><button class="primary-button" id="newNoteButton">＋ New note</button></div>
+        <div class="notes-layout">
+          <section class="panel notes-editor-panel">
+            <div class="note-title-row"><input id="noteTitle" placeholder="Untitled note" /><span class="note-meta" id="noteMeta"></span></div>
+            <div class="format-toolbar" id="formatToolbar">
+              <select id="noteBlock" aria-label="Text style"><option value="p">Normal</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="blockquote">Quote</option><option value="pre">Code</option></select>
+              <select id="noteSize" aria-label="Font size"><option value="2">Small</option><option value="3" selected>Normal</option><option value="4">Large</option><option value="5">Huge</option></select>
+              <button type="button" data-command="bold" title="Bold"><b>B</b></button>
+              <button type="button" data-command="italic" title="Italic"><i>I</i></button>
+              <button type="button" data-command="underline" title="Underline"><u>U</u></button>
+              <button type="button" data-command="strikeThrough" title="Strikethrough"><s>S</s></button>
+              <button type="button" data-command="insertUnorderedList" title="Bullet list">•</button>
+              <button type="button" data-command="insertOrderedList" title="Numbered list">1.</button>
+              <button type="button" data-command="justifyLeft" title="Align left">⇤</button>
+              <button type="button" data-command="justifyCenter" title="Align center">↔</button>
+              <button type="button" data-command="justifyRight" title="Align right">⇥</button>
+              <button type="button" data-command="justifyFull" title="Justify">≡</button>
+              <button type="button" data-command="removeFormat" title="Clear formatting">×</button>
+            </div>
+            <div class="note-editor" id="noteEditor" contenteditable="true" data-placeholder="Start writing, or paste from ChatGPT / Gemini..."></div>
+            <div class="note-actions"><button class="primary-button" id="saveNoteButton">Save note</button><button class="secondary-button" id="deleteNoteButton">Delete note</button><span class="note-status" id="noteStatus"></span></div>
+          </section>
+          <section class="panel notes-list-panel"><div class="panel-heading"><div><p class="eyebrow">SHARED NOTES</p><h2>Everyone’s notes</h2></div><span class="pill" id="notesMode">Shared</span></div><div id="notesList" class="notes-list"></div></section>
+        </div>
       </section>
     </main>
   </div>
