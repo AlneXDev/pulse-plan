@@ -957,6 +957,7 @@ async function initApp() {
     try { await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); }
     catch (error) { console.warn('Could not set persistent login.', error); }
   }
+  const localProfiles = profiles.slice();
   const firebaseUser = cloudEnabled ? await waitForAuth() : null;
   if (cloudEnabled) {
     try {
@@ -973,6 +974,10 @@ async function initApp() {
   } else setSyncStatus('local');
   let targetId = firebaseUser ? firebaseUser.uid : localStorage.getItem('pulseAuthId');
   let savedAuthProfile = profiles.find(profile => profile.id === targetId);
+  if (!savedAuthProfile) {
+    const remembered = localProfiles.find(profile => profile.id === targetId);
+    if (remembered) { profiles.push(remembered); savedAuthProfile = remembered; }
+  }
   if (firebaseUser && !savedAuthProfile) {
     savedAuthProfile = { id: firebaseUser.uid, name: 'Aspirant', tasks: [], chapterState: {}, settings: settingsFor(null), scheduleStartedAt: isoToday, rev: 0, secretHash: '' };
     profiles.push(savedAuthProfile);
