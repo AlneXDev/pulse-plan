@@ -11,6 +11,14 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body class="auth-locked">
+  <script>
+    (function () {
+      var mode = localStorage.getItem('pulseThemeMode') || 'auto';
+      var hour = new Date().getHours();
+      if (mode === 'dark' || (mode === 'auto' && (hour >= 17 || hour < 5))) document.body.classList.add('dark-mode');
+      if (localStorage.getItem('pulseSidebarCollapsed') === '1') document.body.classList.add('sidebar-collapsed');
+    })();
+  </script>
   <div class="auth-gate" id="authGate">
     <div class="auth-card">
       <div class="auth-brand"><div class="brand-mark">✦</div><div><strong>pulse</strong><span>NEET planner</span></div></div>
