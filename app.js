@@ -565,7 +565,27 @@ async function initApp() {
   if (cloudEnabled) {
     try {
       const snapshot = await db.collection('aspirants').get();
-      profiles = snapshot.docs.map(doc => toLocalProfile({ id: doc.id, ...doc.data() }));
+      const shared = snapshot.docs.map(doc => toLocalProfile({ id: doc.id, ...doc.data() }));
+      const sharedIds = new Set(shared.map(item => item.id));
+      for (const profile of profiles) {
+        if (!profile.secret && !profile.secretHash) continue;
+        const id = profile.secret ? profileDocId(profile.name, profile.secret) : profile.id;
+        if (sharedIds.has(id)) continue;
+        const payload = {
+          name: profile.name,
+          secretHash: profile.secret ? secretHash(profile.secret) : profile.secretHash,
+          tasks: Array.isArray(profile.tasks) ? profile.tasks : [],
+          chapterState: profile.chapterState || {},
+          scheduleStartedAt: profile.scheduleStartedAt || isoToday,
+          updatedAt: Date.now()
+        };
+        await db.collection('aspirants').doc(id).set(payload);
+        profile.id = id;
+        profile.secretHash = payload.secretHash;
+        shared.push(toLocalProfile({ id, ...payload }));
+        sharedIds.add(id);
+      }
+      profiles = shared;
       localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
     } catch (error) { console.warn('Using saved local profiles.', error); }
   }
