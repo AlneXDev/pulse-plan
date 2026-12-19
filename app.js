@@ -106,13 +106,36 @@ let chapterState = {};
 let scheduleStartedAt = isoToday;
 let examDate = localStorage.getItem('pulseExamDate') || defaultExamDate;
 let hasCustomExamDate = Boolean(localStorage.getItem('pulseExamDate'));
+
+// Firebase config: replace with your own project's values to enable shared accounts.
+// Until then the app works locally in each browser exactly as before.
+const firebaseConfig = {
+  apiKey: 'YOUR_API_KEY',
+  authDomain: 'YOUR_PROJECT.firebaseapp.com',
+  projectId: 'YOUR_PROJECT_ID',
+  storageBucket: 'YOUR_PROJECT.appspot.com',
+  messagingSenderId: 'YOUR_SENDER_ID',
+  appId: 'YOUR_APP_ID'
+};
+let db = null;
+let cloudEnabled = false;
+if (typeof firebase !== 'undefined' && firebaseConfig.apiKey !== 'YOUR_API_KEY') {
+  try {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    cloudEnabled = true;
+  } catch (error) {
+    console.warn('Cloud sync unavailable; using local browser storage.', error);
+  }
+}
+
 let timerSeconds = 25 * 60;
 let timerRunning = false;
 let timerInterval = null;
 let selectedTimerMinutes = 25;
 let currentFilter = 'all';
 let currentSyllabusFilter = 'all';
-let authMode = profiles.some(profile => profile.secret) ? 'login' : 'register';
+let authMode = hasRegisteredProfile() ? 'login' : 'register';
 
 function loadProfile() {
   const profile = profiles.find(item => item.id === activeProfileId) || profiles[0];
@@ -127,11 +150,45 @@ function persistProfiles() {
   profile.tasks = tasks;
   profile.chapterState = chapterState;
   profile.scheduleStartedAt = scheduleStartedAt;
+  persistCloudProfile(profile);
   localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
   localStorage.setItem('pulseActiveProfile', activeProfileId);
   localStorage.setItem('pulseSyllabusVersion', syllabusVersion);
 }
 loadProfile();
+
+function hasRegisteredProfile() { return profiles.some(profile => profile.secret || profile.secretHash); }
+function secretHash(value) { const text = String(value); let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return (hash >>> 0).toString(36); }
+function profileDocId(name, secret) { return `aspirant_${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${secretHash(secret)}`; }
+function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, scheduleStartedAt: doc.scheduleStartedAt || isoToday }; }
+function upsertProfile(profile) { const index = profiles.findIndex(item => item.id === profile.id); if (index >= 0) profiles[index] = { ...profiles[index], ...profile }; else profiles.push(profile); }
+function persistCloudProfile(profile) {
+  if (!cloudEnabled || !profile.secretHash) return;
+  db.collection('aspirants').doc(profile.id).set({
+    name: profile.name,
+    secretHash: profile.secretHash,
+    tasks: profile.tasks || [],
+    chapterState: profile.chapterState || {},
+    scheduleStartedAt: profile.scheduleStartedAt || isoToday,
+    updatedAt: Date.now()
+  }).catch(error => console.warn('Could not save progress to the cloud.', error));
+}
+async function refreshCloudProfiles() {
+  if (!cloudEnabled) return;
+  try {
+    const snapshot = await db.collection('aspirants').get();
+    const active = profiles.find(item => item.id === activeProfileId);
+    profiles = snapshot.docs.map(doc => toLocalProfile({ id: doc.id, ...doc.data() }));
+    if (active) {
+      const current = profiles.find(item => item.id === active.id);
+      if (current) { current.tasks = tasks; current.chapterState = chapterState; }
+      else profiles.push(active);
+    }
+    persistProfiles();
+    renderLeaderboard();
+    renderCurrentUser();
+  } catch (error) { console.warn('Could not refresh shared progress.', error); }
+}
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -150,7 +207,7 @@ function setAuthMode(mode) {
   authMode = mode;
   $('#authEyebrow').textContent = mode === 'login' ? 'ASPIRANT LOGIN' : 'NEW ASPIRANT';
   $('#authTitle').textContent = mode === 'login' ? 'Welcome back.' : 'Create your space.';
-  $('#authCopy').textContent = mode === 'login' ? 'Enter your name and secret number to continue.' : 'Choose a name and any secret number you will remember.';
+  $('#authCopy').textContent = mode === 'login' ? (cloudEnabled ? 'Enter your name and secret number. Your progress follows you on any device.' : 'Enter your name and secret number to continue.') : (cloudEnabled ? 'Choose a name and any secret number. Your progress will be shared across devices.' : 'Choose a name and any secret number you will remember.');
   $('#authSubmit').textContent = mode === 'login' ? 'Log in' : 'Register';
   $('#authSwitch').textContent = mode === 'login' ? 'New aspirant? Register here' : 'Already registered? Log in';
   $('#authError').textContent = '';
@@ -158,25 +215,51 @@ function setAuthMode(mode) {
 }
 function showAuth(mode = authMode) { document.body.classList.add('auth-locked'); setAuthMode(mode); $('#authName').focus(); }
 function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); render(); }
-function handleAuth(event) {
+async function handleAuth(event) {
   event.preventDefault();
   const name = $('#authName').value.trim();
   const secret = $('#authNumber').value;
   if (!name || !secret) { $('#authError').textContent = 'Enter both fields.'; return; }
-  if (authMode === 'login') {
-    const profile = profiles.find(item => item.name === name && String(item.secret) === secret);
-    if (!profile) { $('#authError').textContent = 'Name or secret number is incorrect.'; return; }
+  $('#authSubmit').disabled = true;
+  $('#authError').textContent = cloudEnabled ? 'Checking your account…' : '';
+  try {
+    if (cloudEnabled) {
+      const id = profileDocId(name, secret);
+      const doc = await db.collection('aspirants').doc(id).get();
+      if (authMode === 'login') {
+        if (!doc.exists) { $('#authError').textContent = 'Name or secret number is incorrect.'; return; }
+        const profile = toLocalProfile({ id: doc.id, ...doc.data() });
+        upsertProfile(profile);
+        unlockProfile(profile);
+        return;
+      }
+      if (doc.exists) { $('#authError').textContent = 'That aspirant name and secret are already registered.'; return; }
+      const profile = { id, name, secretHash: secretHash(secret), tasks: [], chapterState: {}, scheduleStartedAt: isoToday };
+      await db.collection('aspirants').doc(id).set({ ...profile, updatedAt: Date.now() });
+      upsertProfile(profile);
+      unlockProfile(profile);
+      return;
+    }
+    if (authMode === 'login') {
+      const profile = profiles.find(item => item.name === name && String(item.secret) === secret);
+      if (!profile) { $('#authError').textContent = 'Name or secret number is incorrect.'; return; }
+      unlockProfile(profile);
+      return;
+    }
+    if (profiles.some(item => item.name === name && item.secret)) { $('#authError').textContent = 'That aspirant name is already registered.'; return; }
+    let profile = profiles.find(item => item.id === activeProfileId && !item.secret);
+    if (!profile || hasRegisteredProfile()) { profile = { id: `aspirant-${Date.now()}`, name, tasks: [], chapterState: {}, scheduleStartedAt: isoToday }; profiles.push(profile); }
+    profile.name = name;
+    profile.secret = secret;
+    activeProfileId = profile.id;
+    persistProfiles();
     unlockProfile(profile);
-    return;
+  } catch (error) {
+    console.warn('Authentication failed.', error);
+    $('#authError').textContent = 'Could not reach the shared account service. Try again.';
+  } finally {
+    $('#authSubmit').disabled = false;
   }
-  if (profiles.some(item => item.name === name && item.secret)) { $('#authError').textContent = 'That aspirant name is already registered.'; return; }
-  let profile = profiles.find(item => item.id === activeProfileId && !item.secret);
-  if (!profile || profiles.some(item => item.secret)) { profile = { id: `aspirant-${Date.now()}`, name, tasks: [], chapterState: {}, scheduleStartedAt: isoToday }; profiles.push(profile); }
-  profile.name = name;
-  profile.secret = secret;
-  activeProfileId = profile.id;
-  persistProfiles();
-  unlockProfile(profile);
 }
 
 function render() {
@@ -433,7 +516,18 @@ function profileStats(profile) {
 function renderLeaderboard() {
   const ranked = profiles.map(profile => ({ profile, stats: profileStats(profile) })).sort((a, b) => b.stats.complete - a.stats.complete || b.stats.minutes - a.stats.minutes);
   const activeStats = profileStats({ chapterState, tasks });
-  $('#leaderboardList').innerHTML = ranked.map(({ profile, stats }, index) => { const gap = stats.complete - activeStats.complete; const note = profile.id === activeProfileId ? 'Current aspirant' : gap > 0 ? `${gap} chapters ahead of you` : gap < 0 ? `${Math.abs(gap)} chapters behind you` : 'Same chapter count'; return `<div class="leader-row ${profile.id === activeProfileId ? 'is-active' : ''}"><div class="rank-number">${String(index + 1).padStart(2, '0')}</div><div class="leader-main"><div class="leader-top"><strong>${escapeHtml(profile.name)}</strong><span>${stats.complete}/${chapters.length} chapters</span></div><div class="leader-bar"><i style="width:${stats.percent}%"></i></div><small>${note} · ${stats.minutes ? `${(stats.minutes / 60).toFixed(1)}h logged` : 'no logged study time'}</small></div><span class="leader-status">${profile.id === activeProfileId ? 'Current' : 'Locked'}</span></div>`; }).join('') + (profiles.length === 1 ? '<div class="empty-state">Register another aspirant to compare real progress in this browser.</div>' : '');
+  $('#leaderboardMode').textContent = cloudEnabled ? 'Synced across devices' : 'This browser only';
+  $('#leaderboardList').innerHTML = ranked.map(({ profile, stats }, index) => {
+    const gap = stats.complete - activeStats.complete;
+    const note = profile.id === activeProfileId ? 'Current aspirant' : gap > 0 ? `${gap} chapters ahead of you` : gap < 0 ? `${Math.abs(gap)} chapters behind you` : 'Same chapter count';
+    const detail = ['Physics', 'Chemistry', 'Biology'].map(subject => {
+      const list = chapters.filter(chapter => chapter.subject === subject);
+      const done = list.filter(chapter => profile.chapterState?.[chapter.id]?.complete).length;
+      const percent = list.length ? Math.round(done / list.length * 100) : 0;
+      return `<div class="progress-line"><span>${subject}</span><div class="subject-bar"><i style="width:${percent}%"></i></div><strong>${percent}%</strong></div>`;
+    }).join('');
+    return `<details class="leader-row ${profile.id === activeProfileId ? 'is-active' : ''}"><summary><div class="rank-number">${String(index + 1).padStart(2, '0')}</div><div class="leader-main"><div class="leader-top"><strong>${escapeHtml(profile.name)}</strong><span>${stats.complete}/${chapters.length} chapters</span></div><div class="leader-bar"><i style="width:${stats.percent}%"></i></div><small>${note} · ${stats.minutes ? `${(stats.minutes / 60).toFixed(1)}h logged` : 'no logged study time'}</small></div><span class="leader-status">${profile.id === activeProfileId ? 'Current' : cloudEnabled ? 'View' : 'Locked'}</span></summary><div class="leader-detail"><span class="detail-hint">SUBJECT COVERAGE · TAP ROW TO CLOSE</span>${detail}</div></details>`;
+  }).join('') + (ranked.length <= 1 ? `<div class="empty-state">${cloudEnabled ? 'Open this site on your friend’s device and register there — their progress will appear here automatically.' : 'Register another aspirant to compare real progress in this browser.'}</div>` : '');
 }
 function addProfile() { showAuth('register'); }
 
@@ -441,13 +535,14 @@ function openTaskDialog() { $('#taskDate').value = isoToday; $('#taskDialog').sh
 ['#addTaskButton', '#addTaskButtonBottom', '#addTaskButtonPlan'].forEach(id => $(id).addEventListener('click', openTaskDialog));
 $('#closeDialog').addEventListener('click', () => $('#taskDialog').close());
 $('#taskForm').addEventListener('submit', (event) => { event.preventDefault(); tasks.push({ id: Date.now(), title: $('#taskTitle').value.trim(), subject: $('#taskSubject').value, duration: Number($('#taskDuration').value), date: $('#taskDate').value, done: false, system: false }); save(); $('#taskForm').reset(); $('#taskDialog').close(); render(); });
-$$('[data-view]').forEach(button => button.addEventListener('click', () => { const view = button.dataset.view; $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view)); $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`)); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
+$$('[data-view]').forEach(button => button.addEventListener('click', () => { const view = button.dataset.view; $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view)); $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`)); if (view === 'aspirants') refreshCloudProfiles(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
 $$('[data-filter]').forEach(button => button.addEventListener('click', () => { currentFilter = button.dataset.filter; $$('[data-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderTasks(); }));
 $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', () => { currentSyllabusFilter = button.dataset.syllabusFilter; $$('[data-syllabus-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderSyllabus(); }));
 $('#addUserButtonPage').addEventListener('click', addProfile);
 $('#authForm').addEventListener('submit', handleAuth);
 $('#authSwitch').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
-$('#logoutButton').addEventListener('click', () => { localStorage.removeItem('pulseAuthId'); showAuth(profiles.some(profile => profile.secret) ? 'login' : 'register'); });
+$('#logoutButton').addEventListener('click', () => { localStorage.removeItem('pulseAuthId'); showAuth(hasRegisteredProfile() ? 'login' : 'register'); });
+$('#refreshLeaderboardButton').addEventListener('click', () => refreshCloudProfiles());
 
 function updateTimer() { const minutes = Math.floor(timerSeconds / 60); const seconds = timerSeconds % 60; $('#timerDisplay').textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`; }
 function resetTimer() { clearInterval(timerInterval); timerRunning = false; timerSeconds = selectedTimerMinutes * 60; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = 'Ready when you are.'; updateTimer(); }
@@ -466,11 +561,22 @@ $('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspi
 $('#themeButton').addEventListener('click', () => { document.body.classList.toggle('soft-mode'); });
 function checkForNewDay() { const liveToday = new Date(); const liveIso = new Date(liveToday.getTime() - liveToday.getTimezoneOffset() * 60000).toISOString().slice(0, 10); if (liveIso !== isoToday) { today = liveToday; isoToday = liveIso; ensureAutomaticSchedule(); render(); } }
 
-const savedAuthId = localStorage.getItem('pulseAuthId');
-const savedAuthProfile = profiles.find(profile => profile.id === savedAuthId && profile.secret);
-if (savedAuthProfile) { activeProfileId = savedAuthProfile.id; loadProfile(); document.body.classList.remove('auth-locked'); }
-else { showAuth(profiles.some(profile => profile.secret) ? 'login' : 'register'); }
-render();
-updateTimer();
+async function initApp() {
+  if (cloudEnabled) {
+    try {
+      const snapshot = await db.collection('aspirants').get();
+      profiles = snapshot.docs.map(doc => toLocalProfile({ id: doc.id, ...doc.data() }));
+      localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
+    } catch (error) { console.warn('Using saved local profiles.', error); }
+  }
+  const savedAuthId = localStorage.getItem('pulseAuthId');
+  const savedAuthProfile = profiles.find(profile => profile.id === savedAuthId && (profile.secret || profile.secretHash));
+  if (savedAuthProfile) { activeProfileId = savedAuthProfile.id; loadProfile(); document.body.classList.remove('auth-locked'); }
+  else { showAuth(hasRegisteredProfile() ? 'login' : 'register'); }
+  render();
+  updateTimer();
+}
+initApp();
 setInterval(updateCountdown, 1000);
 setInterval(checkForNewDay, 30000);
+setInterval(refreshCloudProfiles, 20000);

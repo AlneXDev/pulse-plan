@@ -119,12 +119,14 @@
 
       <section class="view" id="aspirantsView">
         <div class="page-heading"><div><p class="eyebrow">LOCAL COMPARISON</p><h1>See who is moving.</h1><p class="muted">Add real aspirants in this browser and compare completed chapters, pace, and logged study time.</p></div><button class="primary-button" id="addUserButtonPage">＋ Add aspirant</button></div>
-        <section class="panel leaderboard-panel"><div class="panel-heading"><div><p class="eyebrow">LEADERBOARD</p><h2>Progress, side by side.</h2></div><span class="pill">Actual data only</span></div><div id="leaderboardList" class="leaderboard-list"></div></section>
+        <section class="panel leaderboard-panel"><div class="panel-heading"><div><p class="eyebrow">LEADERBOARD</p><h2>Progress, side by side.</h2></div><div class="leader-actions"><span class="pill" id="leaderboardMode">This browser only</span><button class="text-button" id="refreshLeaderboardButton">Refresh ↻</button></div></div><div id="leaderboardList" class="leaderboard-list"></div></section>
       </section>
     </main>
   </div>
 
   <dialog id="taskDialog"><form method="dialog" id="taskForm"><div class="dialog-heading"><div><p class="eyebrow">NEW TASK</p><h2>Plan a study session</h2></div><button type="button" class="close-button" id="closeDialog">×</button></div><label>What will you study?<input id="taskTitle" required placeholder="e.g. Revise human physiology" /></label><div class="form-grid"><label>Subject<select id="taskSubject"><option>Biology</option><option>Chemistry</option><option>Physics</option></select></label><label>Duration<select id="taskDuration"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></label></div><label>Date<input id="taskDate" type="date" required /></label><button class="primary-button full-width" type="submit">Add to my plan</button></form></dialog>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
