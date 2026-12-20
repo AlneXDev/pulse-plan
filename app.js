@@ -542,26 +542,35 @@ function renderThreeDayRoute() {
   const projectedState = Object.fromEntries(Object.entries(savedChapterState).map(([id, state]) => [id, { ...state, topics: { ...(state.topics || {}) } }]));
   chapterState = projectedState;
   const dayTasks = [];
+  const capacityMinutes = dailyCapacityHours() * 60;
+  const applyProjectedCompletion = item => {
+    const state = stateFor(item.chapter.id);
+    if (item.kind === 'topic') chapterState[item.chapter.id] = { ...state, topics: { ...state.topics, [item.topicIndex]: true } };
+    if (item.kind === 'pyq') chapterState[item.chapter.id] = { ...state, pyqs: true, complete: item.chapter.topics.every((_, index) => state.topics?.[index]) };
+  };
   try {
     const todayTasks = tasks.filter(task => task.system && task.date === isoToday);
-    const todayRoute = todayTasks.length ? todayTasks : buildDailyRoute();
-    dayTasks.push(todayRoute.map(task => ({ title: task.title, kind: task.taskKind || task.kind, chapter: chapters.find(item => item.id === task.chapterId) || task.chapter })));
-    todayRoute.forEach(task => {
-      if (!task.chapterId && !task.chapter) return;
-      const chapter = task.chapter || chapters.find(item => item.id === task.chapterId);
-      if (!chapter) return;
-      const state = stateFor(chapter.id);
-      if ((task.taskKind || task.kind) === 'topic') chapterState[chapter.id] = { ...state, topics: { ...state.topics, [task.topicIndex]: true } };
-      if ((task.taskKind || task.kind) === 'pyq') chapterState[chapter.id] = { ...state, pyqs: true, complete: chapter.topics.every((_, index) => state.topics?.[index]) };
-    });
+    let nextRoute = (todayTasks.length ? todayTasks : buildDailyRoute()).map(task => ({ ...task, kind: task.taskKind || task.kind, chapter: chapters.find(item => item.id === task.chapterId) || task.chapter }));
+    for (let safety = 0; safety < chapters.length * 3 + 3 && nextRoute.length; safety++) {
+      dayTasks[0] ||= [];
+      let usedMinutes = dayTasks[0].reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
+      dayTasks[0].push(...nextRoute);
+      usedMinutes += nextRoute.reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
+      nextRoute.forEach(applyProjectedCompletion);
+      if (usedMinutes >= capacityMinutes) break;
+      nextRoute = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
+    }
     for (let dayIndex = 1; dayIndex < 3; dayIndex++) {
-      const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
-      dayTasks.push(route.map(item => ({ title: item.title, kind: item.kind, chapter: item.chapter })));
-      route.forEach(item => {
-        const state = stateFor(item.chapter.id);
-        if (item.kind === 'topic') chapterState[item.chapter.id] = { ...state, topics: { ...state.topics, [item.topicIndex]: true } };
-        if (item.kind === 'pyq') chapterState[item.chapter.id] = { ...state, pyqs: true, complete: item.chapter.topics.every((_, index) => state.topics?.[index]) };
-      });
+      let route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
+      const projectedDay = [];
+      for (let safety = 0; safety < chapters.length * 3 + 3 && route.length; safety++) {
+        const usedMinutes = projectedDay.reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
+        projectedDay.push(...route);
+        route.forEach(applyProjectedCompletion);
+        if (usedMinutes + route.reduce((sum, item) => sum + (Number(item.duration) || 0), 0) >= capacityMinutes) break;
+        route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
+      }
+      dayTasks.push(projectedDay);
     }
   } finally {
     chapterState = savedChapterState;
