@@ -569,9 +569,10 @@ function renderThreeDayRoute() {
   if (dayTasks.every(route => !route.length)) { $('#threeDayRoute').innerHTML = '<div class="empty-state">Three-day sprint complete. Use the time for revision and mocks.</div>'; return; }
   const rows = dayTasks.map((route, dayIndex) => {
     const dayLabel = dayIndex === 0 ? 'TODAY' : dayIndex === 1 ? 'TOMORROW' : 'DAY 03';
+    const statusLabel = dayIndex === 0 ? 'NOW' : dayIndex === 1 ? 'TOMORROW' : 'UP NEXT';
     const titles = route.map(item => item.title);
     const detail = route.length ? `${route.length} planned block${route.length === 1 ? '' : 's'} · topics before chapter PYQs` : 'No first-pass blocks projected';
-    return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${titles.length ? titles.map(escapeHtml).join(' · ') : 'Revision block'}</strong><small>${detail}</small></div><span class="sprint-status">${dayIndex === 0 ? 'NOW' : 'UP NEXT'}</span></div>`;
+    return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${titles.length ? titles.map(escapeHtml).join(' · ') : 'Revision block'}</strong><small>${detail}</small></div><span class="sprint-status">${statusLabel}</span></div>`;
   }).join('');
   $('#threeDayRoute').innerHTML = rows;
 }
