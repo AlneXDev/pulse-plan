@@ -556,11 +556,16 @@ function renderThreeDayRoute() {
     for (let dayIndex = 1; dayIndex < 3; dayIndex++) {
       let route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
       const projectedDay = [];
-      for (let safety = 0; safety < chapters.length * 3 + 3 && route.length; safety++) {
-        const usedMinutes = projectedDay.reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
-        projectedDay.push(...route);
-        route.forEach(applyProjectedCompletion);
-        if (usedMinutes + route.reduce((sum, item) => sum + (Number(item.duration) || 0), 0) >= capacityMinutes) break;
+      let usedMinutes = 0;
+      let exhaustedDay = false;
+      for (let safety = 0; safety < chapters.length * 3 + 3 && route.length && !exhaustedDay; safety++) {
+        for (const item of route) {
+          projectedDay.push(item);
+          usedMinutes += Number(item.duration) || 0;
+          applyProjectedCompletion(item);
+          if (usedMinutes >= capacityMinutes) { exhaustedDay = true; break; }
+        }
+        if (exhaustedDay) break;
         route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
       }
       dayTasks.push(projectedDay);
