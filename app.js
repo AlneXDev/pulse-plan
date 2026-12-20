@@ -558,12 +558,25 @@ function isRestDay(date = today) { return planSettings.restDays.includes(date.ge
 function dailyCapacityHours() { if (!remainingChapters().length) return 0; const configured = Number(planSettings.hours); return configured > 0 ? configured : Math.max(6, routeHoursPerDay()); }
 function monthDaysRemaining() { const monthDate = new Date(`${isoToday.slice(0, 7)}-01T12:00:00`); const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate(); return Math.max(1, daysInMonth - today.getDate() + 1); }
 function chaptersForHours(list, budget, maxCount = 3) { if (!list.length) return []; const chosen = []; let total = 0; for (const chapter of list) { if (!chosen.length || (chosen.length < maxCount && total + chapter.hours <= budget * 1.15)) { chosen.push(chapter); total += chapter.hours; } if (total >= budget) break; } return chosen; }
-function orderedRemainingChapters() { const order = ['Physics', 'Chemistry', 'Biology']; const focus = planSettings.focus; const list = remainingChapters().slice(); if (focus && focus !== 'balanced') return list.sort((a, b) => (a.subject === focus ? 0 : 1) - (b.subject === focus ? 0 : 1)); const offset = Math.floor((Date.now() - new Date(`${examDate}T14:00:00`).getTime()) / 86400000) % 3; return list.sort((a, b) => { const aOrder = (order.indexOf(a.subject) - offset + 3) % 3; const bOrder = (order.indexOf(b.subject) - offset + 3) % 3; return aOrder - bOrder; }); }
+function chapterStarted(chapter) { const state = stateFor(chapter.id); return Boolean(state.pyqs || chapter.topics.some((_, index) => state.topics?.[index])); }
+function orderedRemainingChapters() {
+  const order = ['Physics', 'Chemistry', 'Biology'];
+  const focus = planSettings.focus;
+  const offset = Math.floor((Date.now() - new Date(`${examDate}T14:00:00`).getTime()) / 86400000) % 3;
+  const baseOrder = (a, b) => {
+    if (focus && focus !== 'balanced') return (a.subject === focus ? 0 : 1) - (b.subject === focus ? 0 : 1);
+    const aOrder = (order.indexOf(a.subject) - offset + 3) % 3;
+    const bOrder = (order.indexOf(b.subject) - offset + 3) % 3;
+    return aOrder - bOrder;
+  };
+  return remainingChapters().slice().sort((a, b) => (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) || baseOrder(a, b));
+}
 function automaticMonthlyTarget() { const list = orderedRemainingChapters(); const budget = dailyCapacityHours() * monthDaysRemaining(); return chaptersForHours(list, budget, list.length).length; }
 function ensureAutomaticSchedule() {
   let changed = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
+    if (task.system && task.date === isoToday && !task.carried && task.sv !== 2 && !task.done) { task.archived = true; changed = true; }
     if (task.system && task.taskKind === 'pyq' && task.chapterId) {
       const chapter = chapters.find(item => item.id === task.chapterId);
       if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
@@ -585,7 +598,7 @@ function ensureAutomaticSchedule() {
     while (usedIds.has(`system-${nextId}`)) nextId++;
     const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), new Set(), false)
       .filter(item => !todaySystems.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
-    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false }));
+    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 2 }));
     if (route.length) changed = true;
   }
   if (changed) persistProfiles();
