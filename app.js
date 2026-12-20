@@ -382,6 +382,7 @@ function keepCurrentScrollReachable() {
   const scrollY = window.scrollY;
   $('.app-shell').style.minHeight = scrollY ? `${scrollY + window.innerHeight}px` : '';
 }
+document.addEventListener('click', keepCurrentScrollReachable, true);
 function render() {
   keepCurrentScrollReachable();
   ensureAutomaticSchedule();
