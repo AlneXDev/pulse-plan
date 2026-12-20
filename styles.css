@@ -87,7 +87,7 @@ body:not(.auth-locked) .auth-gate { display: none; }
 body.sidebar-collapsed .sidebar { width: 64px; padding: 28px 9px 18px; }
 body.sidebar-collapsed .brand > div:not(.brand-mark), body.sidebar-collapsed .nav-label, body.sidebar-collapsed .streak-card { display: none; }
 body.sidebar-collapsed .brand { justify-content: center; }
-body.sidebar-collapsed .sidebar-toggle { position: absolute; top: 31px; right: 6px; width: 18px; height: 18px; margin: 0; font-size: 8px; }
+body.sidebar-collapsed .sidebar-toggle { position: absolute; top: 74px; left: 23px; right: auto; width: 18px; height: 18px; margin: 0; font-size: 8px; }
 body.sidebar-collapsed .nav-link, body.sidebar-collapsed .settings-button { padding: 12px 4px; text-align: center; }
 body.sidebar-collapsed .nav-link span:first-child { width: auto; }
 
