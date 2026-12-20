@@ -491,7 +491,7 @@ function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapaci
     const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
     indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5) }));
     budgetLeft -= count * topicHours;
-    if (count === indexes.length && !stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45 });
+    if (indexes.length - count <= 1 && !stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45 });
   });
   return route;
 }
