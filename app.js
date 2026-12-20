@@ -605,9 +605,15 @@ function orderedRemainingChapters() {
     const bOrder = (order.indexOf(b.subject) - offset + 3) % 3;
     return aOrder - bOrder;
   };
-  const activeChapterIds = new Set(tasks.filter(task => task.system && task.date === isoToday && task.chapterId).map(task => task.chapterId));
+  const todayRoute = tasks.filter(task => task.system && task.date === isoToday && task.chapterId);
+  const activeChapterIds = new Set(todayRoute.map(task => task.chapterId));
+  const lastTodayChapter = chapters.find(chapter => chapter.id === todayRoute.at(-1)?.chapterId);
+  const nextSubject = lastTodayChapter && focus === 'balanced'
+    ? order[(order.indexOf(lastTodayChapter.subject) + 1) % order.length]
+    : null;
   return remainingChapters().slice().sort((a, b) =>
     (activeChapterIds.has(b.id) ? 1 : 0) - (activeChapterIds.has(a.id) ? 1 : 0) ||
+    (nextSubject ? (a.subject === nextSubject ? 0 : 1) - (b.subject === nextSubject ? 0 : 1) : 0) ||
     (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) ||
     baseOrder(a, b));
 }
