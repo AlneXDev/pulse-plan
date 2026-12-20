@@ -754,7 +754,17 @@ function applyActiveView() {
   $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
   if (view === 'aspirants') refreshCloudProfiles();
 }
-$$('[data-view]').forEach(button => button.addEventListener('click', () => { const view = button.dataset.view; localStorage.setItem('pulseActiveView', view); document.body.dataset.view = view; $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view)); $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`)); if (view === 'aspirants') refreshCloudProfiles(); }));
+window.addEventListener('scroll', () => { if (window.scrollY === 0) $('.app-shell').style.minHeight = ''; }, { passive: true });
+$$('[data-view]').forEach(button => button.addEventListener('click', () => {
+  const scrollY = window.scrollY;
+  $('.app-shell').style.minHeight = scrollY ? `${scrollY + window.innerHeight}px` : '';
+  const view = button.dataset.view;
+  localStorage.setItem('pulseActiveView', view);
+  document.body.dataset.view = view;
+  $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view));
+  $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
+  if (view === 'aspirants') refreshCloudProfiles();
+}));
 $$('[data-filter]').forEach(button => button.addEventListener('click', () => { currentFilter = button.dataset.filter; $$('[data-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderTasks(); }));
 $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', () => { currentSyllabusFilter = button.dataset.syllabusFilter; $$('[data-syllabus-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderSyllabus(); }));
 $('#addUserButtonPage').addEventListener('click', addProfile);
