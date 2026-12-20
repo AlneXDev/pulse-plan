@@ -163,19 +163,33 @@
     </div>
   </dialog>
   <dialog id="taskDialog"><form method="dialog" id="taskForm"><div class="dialog-heading"><div><p class="eyebrow">NEW TASK</p><h2>Plan a study session</h2></div><button type="button" class="close-button" id="closeDialog">×</button></div><label>What will you study?<input id="taskTitle" required placeholder="e.g. Revise human physiology" /></label><div class="form-grid"><label>Subject<select id="taskSubject"><option>Biology</option><option>Chemistry</option><option>Physics</option></select></label><label>Duration<select id="taskDuration"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></label></div><label>Date<input id="taskDate" type="date" required /></label><button class="primary-button full-width" type="submit">Add to my plan</button></form></dialog>
-  <dialog id="settingsDialog"><div class="dialog-heading"><div><p class="eyebrow">PLANNER SETTINGS</p><h2>Make the plan yours.</h2></div><button type="button" class="close-button" id="closeSettings">×</button></div>
+  <dialog id="settingsDialog" class="settings-dialog">
+    <div class="settings-dialog-head"><div class="settings-title-mark">⚙</div><div><p class="eyebrow">YOUR PLANNER</p><h2>Settings</h2><p class="settings-subtitle">Shape your study pace and keep your account in order.</p></div><button type="button" class="close-button" id="closeSettings" aria-label="Close settings">×</button></div>
     <div class="settings-body">
-      <label>Daily workload level<select id="settingDifficulty"><option value="automatic">Automatic · adapts to your syllabus</option><option value="light">Light · 3 hours/day</option><option value="steady">Steady · 5 hours/day</option><option value="intensive">Intensive · 7 hours/day</option><option value="custom">Custom hours</option></select></label>
-      <label id="settingHoursLabel">Custom daily hours<input id="settingHours" type="number" min="1" max="16" step="0.5" placeholder="hours per day" /></label>
-      <p class="settings-note workload-note">The monthly chapter target updates from this level, your remaining syllabus, and your exam date.</p>
-      <div class="setting-block"><p class="setting-label">Rest days</p><div class="rest-days" id="restDays"><label>M<input type="checkbox" data-rest-day="1" /></label><label>T<input type="checkbox" data-rest-day="2" /></label><label>W<input type="checkbox" data-rest-day="3" /></label><label>T<input type="checkbox" data-rest-day="4" /></label><label>F<input type="checkbox" data-rest-day="5" /></label><label>S<input type="checkbox" data-rest-day="6" /></label><label>S<input type="checkbox" data-rest-day="0" /></label></div></div>
-      <label>Primary focus<select id="settingFocus"><option value="balanced">Balanced</option><option value="Physics">Physics</option><option value="Chemistry">Chemistry</option><option value="Biology">Biology</option></select></label>
-      <button class="primary-button full-width" id="saveSettingsButton" type="button">Save settings</button>
-      <div class="settings-divider"><span>Account &amp; backup</span></div>
-      <div class="settings-grid"><button class="secondary-button" id="exportButton" type="button">Export backup</button><button class="secondary-button" id="importButton" type="button">Import backup</button><input type="file" id="importFile" accept="application/json" hidden /></div>
-      <div class="settings-grid"><button class="secondary-button" id="changeSecretButton" type="button">Change secret</button><button class="secondary-button danger-button" id="deleteAccountButton" type="button">Delete account</button></div>
-      <p class="settings-note" id="settingsNote">Settings and data are saved with this aspirant.</p>
+      <section class="settings-section workload-section" aria-labelledby="workloadHeading">
+        <div class="settings-section-heading"><div><p class="eyebrow">STUDY RHYTHM</p><h3 id="workloadHeading">Choose your daily pace</h3></div><span class="settings-section-icon">◷</span></div>
+        <div class="workload-options" id="settingDifficulty" role="radiogroup" aria-label="Daily workload level">
+          <label class="workload-option"><input type="radio" name="workload" value="automatic"><span class="workload-option-copy"><strong>Automatic</strong><small>Adapts to your syllabus</small></span><span class="workload-option-mark"></span></label>
+          <label class="workload-option"><input type="radio" name="workload" value="light"><span class="workload-option-copy"><strong>Light</strong><small>3 hours a day</small></span><span class="workload-option-mark"></span></label>
+          <label class="workload-option"><input type="radio" name="workload" value="steady"><span class="workload-option-copy"><strong>Steady</strong><small>5 hours a day</small></span><span class="workload-option-mark"></span></label>
+          <label class="workload-option"><input type="radio" name="workload" value="intensive"><span class="workload-option-copy"><strong>Intensive</strong><small>7 hours a day</small></span><span class="workload-option-mark"></span></label>
+          <label class="workload-option custom-workload-option"><input type="radio" name="workload" value="custom"><span class="workload-option-copy"><strong>Custom</strong><small>Set your own hours</small></span><span class="workload-option-mark"></span></label>
+        </div>
+        <label class="custom-hours-field" id="settingHoursLabel"><span>Hours per day</span><input id="settingHours" type="number" min="1" max="16" step="0.5" placeholder="For example, 4.5" /><small>Choose between 1 and 16 hours.</small></label>
+        <div class="workload-footnote"><span>↗</span><p>Your monthly target adjusts to this pace, your remaining syllabus, and your exam date.</p></div>
+      </section>
+      <section class="settings-section" aria-labelledby="scheduleHeading">
+        <div class="settings-section-heading"><div><p class="eyebrow">WEEKLY SCHEDULE</p><h3 id="scheduleHeading">Make room to rest</h3></div><span class="settings-section-icon">☼</span></div>
+        <div class="setting-block"><p class="setting-label">Choose your rest days</p><div class="rest-days" id="restDays"><label>M<input type="checkbox" data-rest-day="1" aria-label="Monday" /></label><label>T<input type="checkbox" data-rest-day="2" aria-label="Tuesday" /></label><label>W<input type="checkbox" data-rest-day="3" aria-label="Wednesday" /></label><label>T<input type="checkbox" data-rest-day="4" aria-label="Thursday" /></label><label>F<input type="checkbox" data-rest-day="5" aria-label="Friday" /></label><label>S<input type="checkbox" data-rest-day="6" aria-label="Saturday" /></label><label>S<input type="checkbox" data-rest-day="0" aria-label="Sunday" /></label></div></div>
+        <label class="focus-field"><span>Primary subject focus</span><select id="settingFocus"><option value="balanced">Balanced rotation</option><option value="Physics">Physics</option><option value="Chemistry">Chemistry</option><option value="Biology">Biology</option></select></label>
+      </section>
+      <section class="settings-section account-settings-section" aria-labelledby="accountSettingsHeading">
+        <div class="settings-section-heading"><div><p class="eyebrow">ACCOUNT &amp; DATA</p><h3 id="accountSettingsHeading">Backups and access</h3></div><span class="settings-section-icon">⌁</span></div>
+        <div class="settings-grid"><button class="secondary-button" id="exportButton" type="button"><span>↓</span> Export backup</button><button class="secondary-button" id="importButton" type="button"><span>↑</span> Import backup</button><input type="file" id="importFile" accept="application/json" hidden /></div>
+        <div class="settings-grid"><button class="secondary-button" id="changeSecretButton" type="button">Change secret</button><button class="secondary-button danger-button" id="deleteAccountButton" type="button">Delete account</button></div>
+      </section>
     </div>
+    <div class="settings-dialog-foot"><p class="settings-note" id="settingsNote">Settings and data are saved with this aspirant.</p><button class="primary-button" id="saveSettingsButton" type="button">Save changes <span>→</span></button></div>
   </dialog>
   <script>
     (function () {

@@ -973,7 +973,8 @@ $$('#formatToolbar button').forEach(button => {
 $('#noteBlock').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('formatBlock', false, event.target.value); });
 $('#noteSize').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('fontSize', false, event.target.value); });
 function openSettings() {
-  $('#settingDifficulty').value = planSettings.difficulty || 'automatic';
+  const difficulty = planSettings.difficulty || 'automatic';
+  $$('[name="workload"]').forEach(input => { input.checked = input.value === difficulty; });
   $('#settingHours').value = planSettings.hours || '';
   updateCustomHoursField();
   $$('[data-rest-day]').forEach(input => { input.checked = planSettings.restDays.includes(Number(input.dataset.restDay)); });
@@ -983,15 +984,15 @@ function openSettings() {
 }
 $('#settingsButton').addEventListener('click', openSettings);
 function updateCustomHoursField() {
-  const custom = $('#settingDifficulty').value === 'custom';
+  const custom = $('[name="workload"]:checked')?.value === 'custom';
   $('#settingHours').disabled = !custom;
   $('#settingHoursLabel').classList.toggle('is-disabled', !custom);
 }
-$('#settingDifficulty').addEventListener('change', updateCustomHoursField);
+$$('[name="workload"]').forEach(input => input.addEventListener('change', updateCustomHoursField));
 $('#closeSettings').addEventListener('click', () => $('#settingsDialog').close());
 $('#saveSettingsButton').addEventListener('click', () => {
   const hours = Number($('#settingHours').value);
-  const difficulty = $('#settingDifficulty').value;
+  const difficulty = $('[name="workload"]:checked')?.value || 'automatic';
   planSettings = { hours: difficulty === 'custom' && hours >= 1 && hours <= 16 ? hours : 0, difficulty, restDays: $$('[data-rest-day]').filter(input => input.checked).map(input => Number(input.dataset.restDay)), focus: $('#settingFocus').value };
   refreshAutomaticRoute(); render();
   $('#settingsNote').textContent = 'Settings saved.';
