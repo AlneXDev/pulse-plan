@@ -973,6 +973,7 @@ $$('#formatToolbar button').forEach(button => {
 $('#noteBlock').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('formatBlock', false, event.target.value); });
 $('#noteSize').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('fontSize', false, event.target.value); });
 function openSettings() {
+  preserveSettingsScrollOnOpen();
   const difficulty = planSettings.difficulty || 'automatic';
   $$('[name="workload"]').forEach(input => { input.checked = input.value === difficulty; });
   $('#settingHours').value = planSettings.hours || '';
@@ -983,6 +984,23 @@ function openSettings() {
   $('#settingsDialog').showModal();
 }
 $('#settingsButton').addEventListener('click', openSettings);
+let settingsScrollY = null;
+function lockSettingsPageScroll() {
+  const scrollY = window.scrollY;
+  settingsScrollY = scrollY;
+  document.body.style.top = `-${scrollY}px`;
+  document.body.classList.add('settings-scroll-locked');
+}
+function restoreSettingsPageScroll() {
+  document.body.classList.remove('settings-scroll-locked');
+  document.body.style.top = '';
+  if (settingsScrollY != null) window.scrollTo(0, settingsScrollY);
+  settingsScrollY = null;
+}
+function preserveSettingsScrollOnOpen() {
+  if (settingsScrollY == null) lockSettingsPageScroll();
+}
+$('#settingsDialog').addEventListener('close', restoreSettingsPageScroll);
 function updateCustomHoursField() {
   const custom = $('[name="workload"]:checked')?.value === 'custom';
   $('#settingHours').disabled = !custom;
