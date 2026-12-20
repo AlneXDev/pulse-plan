@@ -476,22 +476,23 @@ function renderEstimate() {
   renderDailyPlan();
 }
 function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (state.complete) return []; return chapter.topics.map((_, index) => index).filter(index => !state.topics[index]); }
-function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours()) {
+function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours(), seen = new Set(), carrying = false) {
   const selected = list.slice(0, 2);
   const route = [];
   let budgetLeft = budget;
   selected.forEach((chapter, chapterIndex) => {
+    if (seen.has(chapter.id)) return;
     const indexes = chapterTopicIndexes(chapter);
     if (!indexes.length) {
-      if (!stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45 });
+      if (!stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45, carrying });
       return;
     }
     const topicHours = chapter.hours / chapter.topics.length;
     const allocation = chapterIndex === 0 ? budget * .62 : Math.max(topicHours, budgetLeft);
     const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
-    indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5) }));
+    indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5), carrying }));
     budgetLeft -= count * topicHours;
-    if (indexes.length - count <= 1 && !stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45 });
+    if (indexes.length - count <= 1 && !stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45, carrying });
   });
   return route;
 }
@@ -526,9 +527,12 @@ function renderTodayTarget() {
   } else if (!route.length) {
     $('#todayTargetHeadline').textContent = 'Your route is being prepared.';
     $('#todayTargetCopy').textContent = 'The automatic study blocks will appear here in a moment.';
-  } else if (!remainingTasks) {
+  } else if (!remainingTasks && !remainingChapters().length) {
     $('#todayTargetHeadline').textContent = 'Target complete. Protect the momentum.';
     $('#todayTargetCopy').textContent = `${doneTasks} locked blocks finished across ${chaptersInRoute} chapter touchpoint${chaptersInRoute === 1 ? '' : 's'}.`;
+  } else if (!remainingTasks) {
+    $('#todayTargetHeadline').textContent = 'Today’s assigned blocks are done.';
+    $('#todayTargetCopy').textContent = 'Keep the momentum going with revision, PYQs, or a personal task.';
   } else {
     $('#todayTargetHeadline').textContent = `Finish ${remainingTasks} block${remainingTasks === 1 ? '' : 's'} across ${chaptersInRoute} chapter touchpoint${chaptersInRoute === 1 ? '' : 's'}.`;
     $('#todayTargetCopy').textContent = `${doneTasks ? `${doneTasks} complete · ` : ''}${formatDuration(remainingMinutes)} of locked work remains today.`;
@@ -573,10 +577,16 @@ function ensureAutomaticSchedule() {
     if (!task.done && task.date < isoToday) { task.originalDate = task.originalDate || task.date; task.date = isoToday; task.carried = true; changed = true; }
   });
   tasks = tasks.filter(task => !task.archived);
-  const hasSystemToday = tasks.some(task => task.system && task.date === isoToday);
-  if (!hasSystemToday && remainingChapters().length && !isRestDay()) {
-    const route = buildDailyRoute();
-    route.forEach((item, index) => tasks.push({ id: `system-${Date.now()}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false }));
+  const todaySystems = tasks.filter(task => task.system && task.date === isoToday);
+  const undoneToday = todaySystems.filter(task => !task.done);
+  const seen = new Set(todaySystems.map(task => task.chapterId).filter(Boolean));
+  if (!isRestDay() && (undoneToday.length === 0 || seen.size < 2) && remainingChapters().length) {
+    const usedIds = new Set(tasks.map(task => String(task.id)));
+    let nextId = Date.now();
+    while (usedIds.has(`system-${nextId}`)) nextId++;
+    const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), seen, false)
+      .filter(item => !undoneToday.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
+    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false }));
     if (route.length) changed = true;
   }
   if (changed) persistProfiles();
