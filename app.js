@@ -178,7 +178,11 @@ loadProfile();
 function authEmail(name, secret) { return `${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}.${secretHash(String(name).trim() + String(secret))}@pulseplan.app`; }
 function authPassword(name, secret) { return `pp.${secretHash(String(name).trim() + String(secret))}${secretHash(String(secret) + String(name).trim())}.auth`; }
 function waitForAuth() { return new Promise(resolve => { let done = false; const unsubscribe = auth.onAuthStateChanged(user => { if (done) return; done = true; unsubscribe(); resolve(user); }); }); }
-function settingsFor(profile) { return { hours: Number(profile?.settings?.hours) || 0, restDays: Array.isArray(profile?.settings?.restDays) ? profile.settings.restDays : [], focus: profile?.settings?.focus || 'balanced' }; }
+function settingsFor(profile) {
+  const hours = Number(profile?.settings?.hours) || 0;
+  const difficulty = profile?.settings?.difficulty || (hours ? 'custom' : 'automatic');
+  return { hours, difficulty, restDays: Array.isArray(profile?.settings?.restDays) ? profile.settings.restDays : [], focus: profile?.settings?.focus || 'balanced' };
+}
 let syncStatus = 'local';
 let saveTimer = null;
 let pendingSave = false;
@@ -595,7 +599,13 @@ function chaptersDoneInMonth(month) { return chapters.filter(chapter => stateFor
 function daysToExam() { return Math.max(1, Math.ceil((new Date(`${examDate}T14:00:00`).getTime() - Date.now()) / 86400000)); }
 function routeHoursPerDay() { const hours = remainingChapters().reduce((sum, chapter) => sum + chapter.hours, 0); return hours ? hours / daysToExam() : 0; }
 function isRestDay(date = today) { return planSettings.restDays.includes(date.getDay()); }
-function dailyCapacityHours() { if (!remainingChapters().length) return 0; const configured = Number(planSettings.hours); return configured > 0 ? configured : Math.max(6, routeHoursPerDay()); }
+function dailyCapacityHours() {
+  if (!remainingChapters().length) return 0;
+  const presetHours = { light: 3, steady: 5, intensive: 7 };
+  if (presetHours[planSettings.difficulty]) return presetHours[planSettings.difficulty];
+  if (planSettings.difficulty === 'custom' && Number(planSettings.hours) > 0) return Number(planSettings.hours);
+  return Math.max(6, routeHoursPerDay());
+}
 function monthDaysRemaining() { const monthDate = new Date(`${isoToday.slice(0, 7)}-01T12:00:00`); const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate(); return Math.max(1, daysInMonth - today.getDate() + 1); }
 function chaptersForHours(list, budget, maxCount = 3) { if (!list.length) return []; const chosen = []; let total = 0; for (const chapter of list) { if (!chosen.length || (chosen.length < maxCount && total + chapter.hours <= budget * 1.15)) { chosen.push(chapter); total += chapter.hours; } if (total >= budget) break; } return chosen; }
 function chapterStarted(chapter) { const state = stateFor(chapter.id); return Boolean(state.pyqs || chapter.topics.some((_, index) => state.topics?.[index])); }
@@ -963,18 +973,27 @@ $$('#formatToolbar button').forEach(button => {
 $('#noteBlock').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('formatBlock', false, event.target.value); });
 $('#noteSize').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('fontSize', false, event.target.value); });
 function openSettings() {
+  $('#settingDifficulty').value = planSettings.difficulty || 'automatic';
   $('#settingHours').value = planSettings.hours || '';
+  updateCustomHoursField();
   $$('[data-rest-day]').forEach(input => { input.checked = planSettings.restDays.includes(Number(input.dataset.restDay)); });
   $('#settingFocus').value = planSettings.focus || 'balanced';
   $('#settingsNote').textContent = cloudEnabled ? 'Saved with this aspirant and synced.' : 'Saved in this browser.';
   $('#settingsDialog').showModal();
 }
 $('#settingsButton').addEventListener('click', openSettings);
+function updateCustomHoursField() {
+  const custom = $('#settingDifficulty').value === 'custom';
+  $('#settingHours').disabled = !custom;
+  $('#settingHoursLabel').classList.toggle('is-disabled', !custom);
+}
+$('#settingDifficulty').addEventListener('change', updateCustomHoursField);
 $('#closeSettings').addEventListener('click', () => $('#settingsDialog').close());
 $('#saveSettingsButton').addEventListener('click', () => {
   const hours = Number($('#settingHours').value);
-  planSettings = { hours: hours >= 1 && hours <= 16 ? hours : 0, restDays: $$('[data-rest-day]').filter(input => input.checked).map(input => Number(input.dataset.restDay)), focus: $('#settingFocus').value };
-  save(); render();
+  const difficulty = $('#settingDifficulty').value;
+  planSettings = { hours: difficulty === 'custom' && hours >= 1 && hours <= 16 ? hours : 0, difficulty, restDays: $$('[data-rest-day]').filter(input => input.checked).map(input => Number(input.dataset.restDay)), focus: $('#settingFocus').value };
+  refreshAutomaticRoute(); render();
   $('#settingsNote').textContent = 'Settings saved.';
 });
 $('#exportButton').addEventListener('click', () => {
