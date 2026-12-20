@@ -449,6 +449,22 @@ body[data-view="notes"] .pace-banner, body[data-view="notes"] .today-target-pane
 .today-target-stats strong, .today-target-stats span { display: block; }
 .today-target-stats strong { color: #f3f3f0; font: 700 17px 'Space Mono', monospace; }
 .today-target-stats span { color: #92938e; margin-top: 5px; font: 8px 'Space Mono', monospace; text-transform: uppercase; }
+.primary-button:active, .secondary-button:active, .icon-button:active { transform: translateY(1px) scale(.98); }
+.task-check.done { animation: check-pop .3s var(--ease) both; }
+@keyframes check-pop { 0% { transform: scale(.72); } 65% { transform: scale(1.16); } 100% { transform: scale(1); } }
+.today-target-panel { position: relative; overflow: hidden; }
+.today-target-panel::after { content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%; background: #858680; transform-origin: top; animation: target-enter .55s var(--ease) both; }
+@keyframes target-enter { from { transform: scaleY(.35); opacity: .35; } to { transform: scaleY(1); opacity: 1; } }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .panel, .stat-card, .note-card, .sprint-day { transition: box-shadow .28s ease, transform .28s var(--ease), border-color .28s ease, background .28s ease; }
+  .panel:hover, .stat-card:not(.accent-card):hover { transform: translateY(-2px); }
+  .note-card:hover { transform: translateY(-2px); }
+  body:not(.sidebar-collapsed) .nav-link:hover { padding-left: 17px; }
+  .sprint-day:hover { transform: translateY(-2px); border-color: #aaa; }
+}
+/* Pace should stay easy to scan without a pulsing warning competing for attention. */
+.pace-banner.pace-behind { animation: none; border-left-color: #c1c2bc; }
+body.dark-mode .pace-banner.pace-behind { border-left-color: #b2b3ad; }
 .user-switcher { display: flex; align-items: center; gap: 10px; }
 .current-user { max-width: 120px; overflow: hidden; color: var(--ink); font: 10px 'Space Mono', monospace; text-overflow: ellipsis; white-space: nowrap; }
 .logout-button { color: var(--muted); background: transparent; border-bottom: 1px solid var(--line); padding: 3px 0; font: 9px 'Space Mono', monospace; transition: color .2s ease, border-color .2s ease; }
