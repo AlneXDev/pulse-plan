@@ -289,9 +289,9 @@ function updateGreeting() {
   let title;
   let copy;
   const name = escapeHtml(profiles.find(item => item.id === activeProfileId)?.name || 'aspirant');
-  if (hour >= 5 && hour < 12) { title = 'Good morning, <em>aspirant.</em>'; copy = 'Small, focused sessions add up to a big score.'; }
-  else if (hour >= 12 && hour < 17) { title = 'Good afternoon, <em>aspirant.</em>'; copy = 'A steady session now makes the evening lighter.'; }
-  else if (hour >= 17 && hour < 21) { title = 'Good evening, <em>aspirant.</em>'; copy = 'Wrap up the day’s route while it is still fresh.'; }
+  if (hour >= 5 && hour < 12) { title = `Good morning, <em>${name}.</em>`; copy = 'Small, focused sessions add up to a big score.'; }
+  else if (hour >= 12 && hour < 17) { title = `Good afternoon, <em>${name}.</em>`; copy = 'A steady session now makes the evening lighter.'; }
+  else if (hour >= 17 && hour < 21) { title = `Good evening, <em>${name}.</em>`; copy = 'Wrap up the day’s route while it is still fresh.'; }
   else if (complete) { title = `Still up, ${name}? <em>Take some rest.</em>`; copy = 'Your assigned list is done. Sleep is part of the plan.'; }
   else { title = `Still up, ${name}?`; copy = 'Your assigned list still has pending blocks. Keep it short.'; }
   $('#greetingTitle').innerHTML = title;
@@ -380,16 +380,23 @@ async function handleAuth(event) {
 
 function render() {
   ensureAutomaticSchedule();
-  const completedTasks = tasks.filter(task => task.done).length;
-  const completedMinutes = tasks.filter(task => task.done && Number(task.duration) > 0).reduce((sum, task) => sum + Number(task.duration), 0);
+  const weekDates = new Set(Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() - (6 - index));
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }));
+  const weekTasks = tasks.filter(task => weekDates.has(task.date));
+  const completedTasks = weekTasks.filter(task => task.done).length;
+  const completedMinutes = weekTasks.filter(task => task.done && Number(task.duration) > 0).reduce((sum, task) => sum + Number(task.duration), 0);
   $('#todayLabel').textContent = today.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
   updateGreeting();
-  $('#weeklyProgress').textContent = tasks.length ? `${Math.round(completedTasks / tasks.length * 100)}%` : '0%';
-  $('#weeklyBar').style.width = tasks.length ? `${Math.round(completedTasks / tasks.length * 100)}%` : '0%';
+  $('#weeklyProgress').textContent = weekTasks.length ? `${Math.round(completedTasks / weekTasks.length * 100)}%` : '0%';
+  $('#weeklyBar').style.width = weekTasks.length ? `${Math.round(completedTasks / weekTasks.length * 100)}%` : '0%';
   $('#studyTime').textContent = completedMinutes ? `${Math.floor(completedMinutes / 60)}h ${String(completedMinutes % 60).padStart(2, '0')}m` : '0h 00m';
   $('#completedCount').textContent = completedTasks;
-  $('#taskCountText').textContent = `of ${tasks.length} this week`;
+  $('#taskCountText').textContent = `of ${weekTasks.length} this week`;
   const streak = currentStreak();
+  $('#streakIcon').textContent = String(streak).padStart(2, '0');
   $('#streakValue').textContent = `${streak} day streak`;
   $('#examDateText').textContent = `${hasCustomExamDate ? 'Exam' : 'Expected'} · ${formatDate(examDate)}`;
   $('#syllabusExamDate').textContent = formatDate(examDate).toUpperCase();
@@ -502,6 +509,10 @@ function renderTodayTarget() {
   const doneTasks = route.length - remainingTasks;
   const remainingMinutes = route.filter(task => !task.done).reduce((sum, task) => sum + (Number(task.duration) || 0), 0);
   const timeLabel = totalMinutes ? formatDuration(totalMinutes) : '—';
+  const completion = route.length ? Math.round(doneTasks / route.length * 100) : 0;
+  $('#targetProgressText').textContent = `${doneTasks} of ${route.length} block${route.length === 1 ? '' : 's'} complete`;
+  $('#targetProgressBar').style.width = `${completion}%`;
+  $('.target-progress').setAttribute('aria-valuenow', String(completion));
   $('#todayTargetChapters').textContent = chaptersInRoute || '0';
   $('#todayTargetTopics').textContent = topicBlocks || '0';
   $('#todayTargetPyqs').textContent = pyqBlocks || '0';
@@ -758,7 +769,7 @@ function noteStatus(message) { $('#noteStatus').textContent = message; }
 function renderNotes() {
   $('#notesMode').textContent = cloudEnabled ? 'Shared live' : 'This browser';
   const sorted = notes.slice().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
-  $('#notesList').innerHTML = sorted.length ? sorted.map(note => `<div class="note-card" data-note="${escapeHtml(note.id)}"><strong>${escapeHtml(note.title || 'Untitled note')}</strong><small>${escapeHtml(note.author || 'Aspirant')} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small><div class="note-preview">${escapeHtml(notePlainText(note.html).slice(0, 140))}</div></div>`).join('') : '<div class="empty-state">No shared notes yet. Start one.</div>';
+  $('#notesList').innerHTML = sorted.length ? sorted.map(note => `<button type="button" class="note-card" data-note="${escapeHtml(note.id)}" aria-label="Open note: ${escapeHtml(note.title || 'Untitled note')}"><strong>${escapeHtml(note.title || 'Untitled note')}</strong><small>${escapeHtml(note.author || 'Aspirant')} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small><span class="note-preview">${escapeHtml(notePlainText(note.html).slice(0, 140))}</span></button>`).join('') : '<div class="empty-state">No shared notes yet. Start one.</div>';
   $$('[data-note]').forEach(card => card.addEventListener('click', () => openNote(card.dataset.note)));
 }
 function openNote(id) {
