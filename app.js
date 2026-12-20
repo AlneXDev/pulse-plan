@@ -378,7 +378,12 @@ async function handleAuth(event) {
   }
 }
 
+function keepCurrentScrollReachable() {
+  const scrollY = window.scrollY;
+  $('.app-shell').style.minHeight = scrollY ? `${scrollY + window.innerHeight}px` : '';
+}
 function render() {
+  keepCurrentScrollReachable();
   ensureAutomaticSchedule();
   const weekDates = new Set(Array.from({ length: 7 }, (_, index) => {
     const date = new Date(today);
@@ -756,8 +761,7 @@ function applyActiveView() {
 }
 window.addEventListener('scroll', () => { if (window.scrollY === 0) $('.app-shell').style.minHeight = ''; }, { passive: true });
 $$('[data-view]').forEach(button => button.addEventListener('click', () => {
-  const scrollY = window.scrollY;
-  $('.app-shell').style.minHeight = scrollY ? `${scrollY + window.innerHeight}px` : '';
+  keepCurrentScrollReachable();
   const view = button.dataset.view;
   localStorage.setItem('pulseActiveView', view);
   document.body.dataset.view = view;
