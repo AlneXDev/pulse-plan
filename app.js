@@ -477,12 +477,10 @@ function renderEstimate() {
 }
 function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (state.complete) return []; return chapter.topics.map((_, index) => index).filter(index => !state.topics[index]); }
 function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours(), seen = new Set(), carrying = false) {
-  const selected = list.slice(0, 2);
+  const selected = list.slice(0, 1);
   const route = [];
   let budgetLeft = budget;
-  let previousChapterFinished = true;
   selected.forEach((chapter, chapterIndex) => {
-    if (!previousChapterFinished) return;
     if (seen.has(chapter.id)) return;
     const indexes = chapterTopicIndexes(chapter);
     if (!indexes.length) {
@@ -494,9 +492,6 @@ function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapaci
     const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
     indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5), carrying }));
     budgetLeft -= count * topicHours;
-    const chapterTopicsFinished = count === indexes.length;
-    if (chapterTopicsFinished && !stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45, carrying });
-    previousChapterFinished = chapterTopicsFinished;
   });
   return route;
 }
@@ -584,7 +579,7 @@ function ensureAutomaticSchedule() {
   let changed = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
-    if (task.system && task.date === isoToday && !task.carried && task.sv !== 4 && !task.done) { task.archived = true; changed = true; }
+    if (task.system && task.date === isoToday && !task.carried && task.sv !== 5 && !task.done) { task.archived = true; changed = true; }
     if (task.system && task.taskKind === 'pyq' && task.chapterId) {
       const chapter = chapters.find(item => item.id === task.chapterId);
       if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
@@ -606,7 +601,7 @@ function ensureAutomaticSchedule() {
     while (usedIds.has(`system-${nextId}`)) nextId++;
     const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), new Set(), false)
       .filter(item => !todaySystems.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
-    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 4 }));
+    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 5 }));
     if (route.length) changed = true;
   }
   if (changed) persistProfiles();
