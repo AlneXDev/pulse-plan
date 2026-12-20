@@ -287,7 +287,7 @@ input, select { display: block; width: 100%; padding: 11px 12px; color: var(--in
 
 /* Settings dialog refresh */
 .settings-dialog { display: flex; flex-direction: column; width: min(620px, calc(100% - 28px)); max-height: min(88vh, 820px); overflow: hidden; border-color: var(--line); }
-body.settings-scroll-locked { position: fixed; inset: 0; width: 100%; overflow: hidden; }
+.settings-dialog:not([open]) { display: none; }
 .settings-dialog-head { display: flex; align-items: center; gap: 14px; padding: 25px 28px 21px; border-bottom: 1px solid var(--line); }
 .settings-dialog-head .eyebrow { margin-bottom: 5px; }
 .settings-dialog-head h2 { margin: 0; color: var(--ink); font: 600 29px/1 'Newsreader', serif; }
