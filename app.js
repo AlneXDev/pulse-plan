@@ -475,7 +475,7 @@ function renderEstimate() {
   else { const finish = new Date(today.getTime() + days * 86400000); $('#estimateHeadline').textContent = `~${days} days`; $('#estimateCopy').textContent = `Automatic route reaches a first pass around ${finish.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.`; }
   renderDailyPlan();
 }
-function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); return chapter.topics.map((_, index) => index).filter(index => !state.topics[index]); }
+function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (state.complete) return []; return chapter.topics.map((_, index) => index).filter(index => !state.topics[index]); }
 function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours()) {
   const selected = list.slice(0, 2);
   const route = [];
@@ -491,7 +491,7 @@ function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapaci
     const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
     indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5) }));
     budgetLeft -= count * topicHours;
-    if (!stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45 });
+    if (count === indexes.length && !stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45 });
   });
   return route;
 }
@@ -560,6 +560,15 @@ function ensureAutomaticSchedule() {
   let changed = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
+    if (task.system && task.taskKind === 'pyq' && task.chapterId) {
+      const chapter = chapters.find(item => item.id === task.chapterId);
+      if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
+        task.archived = true;
+        changed = true;
+        const state = stateFor(chapter.id);
+        if (state.pyqs) chapterState[chapter.id] = { ...state, pyqs: false, complete: false, completedAt: null };
+      }
+    }
     if (task.system && task.chapterId && stateFor(task.chapterId).complete && !task.done) { task.done = true; changed = true; }
     if (!task.done && task.date < isoToday) { task.originalDate = task.originalDate || task.date; task.date = isoToday; task.carried = true; changed = true; }
   });
