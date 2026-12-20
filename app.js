@@ -538,14 +538,40 @@ function renderTodayTarget() {
   }
 }
 function renderThreeDayRoute() {
-  const remaining = orderedRemainingChapters();
-  if (!remaining.length) { $('#threeDayRoute').innerHTML = '<div class="empty-state">Three-day sprint complete. Use the time for revision and mocks.</div>'; return; }
-  const rows = [0, 1, 2].map(dayIndex => {
-    const start = Math.min(dayIndex * 2, Math.max(0, remaining.length - 2));
-    const dayChapters = remaining.slice(start, start + 2);
+  const savedChapterState = chapterState;
+  const projectedState = Object.fromEntries(Object.entries(savedChapterState).map(([id, state]) => [id, { ...state, topics: { ...(state.topics || {}) } }]));
+  chapterState = projectedState;
+  const dayTasks = [];
+  try {
+    const todayTasks = tasks.filter(task => task.system && task.date === isoToday);
+    const todayRoute = todayTasks.length ? todayTasks : buildDailyRoute();
+    dayTasks.push(todayRoute.map(task => ({ title: task.title, kind: task.taskKind || task.kind, chapter: chapters.find(item => item.id === task.chapterId) || task.chapter })));
+    todayRoute.forEach(task => {
+      if (!task.chapterId && !task.chapter) return;
+      const chapter = task.chapter || chapters.find(item => item.id === task.chapterId);
+      if (!chapter) return;
+      const state = stateFor(chapter.id);
+      if ((task.taskKind || task.kind) === 'topic') chapterState[chapter.id] = { ...state, topics: { ...state.topics, [task.topicIndex]: true } };
+      if ((task.taskKind || task.kind) === 'pyq') chapterState[chapter.id] = { ...state, pyqs: true, complete: chapter.topics.every((_, index) => state.topics?.[index]) };
+    });
+    for (let dayIndex = 1; dayIndex < 3; dayIndex++) {
+      const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
+      dayTasks.push(route.map(item => ({ title: item.title, kind: item.kind, chapter: item.chapter })));
+      route.forEach(item => {
+        const state = stateFor(item.chapter.id);
+        if (item.kind === 'topic') chapterState[item.chapter.id] = { ...state, topics: { ...state.topics, [item.topicIndex]: true } };
+        if (item.kind === 'pyq') chapterState[item.chapter.id] = { ...state, pyqs: true, complete: item.chapter.topics.every((_, index) => state.topics?.[index]) };
+      });
+    }
+  } finally {
+    chapterState = savedChapterState;
+  }
+  if (dayTasks.every(route => !route.length)) { $('#threeDayRoute').innerHTML = '<div class="empty-state">Three-day sprint complete. Use the time for revision and mocks.</div>'; return; }
+  const rows = dayTasks.map((route, dayIndex) => {
     const dayLabel = dayIndex === 0 ? 'TODAY' : dayIndex === 1 ? 'TOMORROW' : 'DAY 03';
-    const names = dayChapters.map(chapter => { const indexes = chapterTopicIndexes(chapter); const topic = indexes.length ? chapter.topics[indexes[0]] : 'PYQs'; return `${chapter.title} · ${topic}`; });
-    return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${names.length ? names.map(escapeHtml).join(' + ') : 'Revision block'}</strong><small>${dayChapters.length ? 'Two chapter touchpoints · subtopics first · PYQs after the block' : 'No remaining first-pass chapters'}</small></div><span class="sprint-status">${dayIndex === 0 ? 'NOW' : 'UP NEXT'}</span></div>`;
+    const titles = route.map(item => item.title);
+    const detail = route.length ? `${route.length} planned block${route.length === 1 ? '' : 's'} · topics before chapter PYQs` : 'No first-pass blocks projected';
+    return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${titles.length ? titles.map(escapeHtml).join(' · ') : 'Revision block'}</strong><small>${detail}</small></div><span class="sprint-status">${dayIndex === 0 ? 'NOW' : 'UP NEXT'}</span></div>`;
   }).join('');
   $('#threeDayRoute').innerHTML = rows;
 }
