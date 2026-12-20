@@ -541,7 +541,9 @@ function renderTodayTarget() {
   }
 }
 function renderThreeDayRoute() {
+  const savedTasks = tasks;
   const savedChapterState = chapterState;
+  tasks = savedTasks.slice();
   const projectedState = Object.fromEntries(Object.entries(savedChapterState).map(([id, state]) => [id, { ...state, topics: { ...(state.topics || {}) } }]));
   chapterState = projectedState;
   const dayTasks = [];
@@ -566,6 +568,7 @@ function renderThreeDayRoute() {
           projectedDay.push(item);
           usedMinutes += Number(item.duration) || 0;
           applyProjectedCompletion(item);
+          tasks.push({ system: true, date: isoToday, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, done: true });
           if (usedMinutes >= capacityMinutes) { exhaustedDay = true; break; }
         }
         if (exhaustedDay) break;
@@ -574,6 +577,7 @@ function renderThreeDayRoute() {
       dayTasks.push(projectedDay);
     }
   } finally {
+    tasks = savedTasks;
     chapterState = savedChapterState;
   }
   if (dayTasks.every(route => !route.length)) { $('#threeDayRoute').innerHTML = '<div class="empty-state">Three-day sprint complete. Use the time for revision and mocks.</div>'; return; }
@@ -608,12 +612,18 @@ function orderedRemainingChapters() {
   const todayRoute = tasks.filter(task => task.system && task.date === isoToday && task.chapterId);
   const activeChapterIds = new Set(todayRoute.map(task => task.chapterId));
   const lastTodayChapter = chapters.find(chapter => chapter.id === todayRoute.at(-1)?.chapterId);
-  const nextSubject = lastTodayChapter && focus === 'balanced'
+  const nextSubject = lastTodayChapter
     ? order[(order.indexOf(lastTodayChapter.subject) + 1) % order.length]
     : null;
+  const subjectOrder = nextSubject
+    ? [nextSubject, ...order.filter(subject => subject !== nextSubject)]
+    : focus && focus !== 'balanced'
+      ? [focus, ...order.filter(subject => subject !== focus)]
+      : order.slice(offset).concat(order.slice(0, offset));
+  const subjectRank = subject => subjectOrder.indexOf(subject);
   return remainingChapters().slice().sort((a, b) =>
     (activeChapterIds.has(b.id) ? 1 : 0) - (activeChapterIds.has(a.id) ? 1 : 0) ||
-    (nextSubject ? (a.subject === nextSubject ? 0 : 1) - (b.subject === nextSubject ? 0 : 1) : 0) ||
+    subjectRank(a.subject) - subjectRank(b.subject) ||
     (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) ||
     baseOrder(a, b));
 }
