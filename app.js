@@ -552,13 +552,7 @@ function renderThreeDayRoute() {
     const todayTasks = tasks.filter(task => task.system && task.date === isoToday);
     let nextRoute = (todayTasks.length ? todayTasks : buildDailyRoute()).map(task => ({ ...task, kind: task.taskKind || task.kind, chapter: chapters.find(item => item.id === task.chapterId) || task.chapter }));
     dayTasks[0] = nextRoute.slice();
-    let projectedMinutes = 0;
-    for (let safety = 0; safety < chapters.length * 3 + 3 && nextRoute.length; safety++) {
-      projectedMinutes += nextRoute.reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
-      nextRoute.forEach(applyProjectedCompletion);
-      if (projectedMinutes >= capacityMinutes) break;
-      nextRoute = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
-    }
+    nextRoute.forEach(applyProjectedCompletion);
     for (let dayIndex = 1; dayIndex < 3; dayIndex++) {
       let route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
       const projectedDay = [];
