@@ -569,14 +569,18 @@ function orderedRemainingChapters() {
     const bOrder = (order.indexOf(b.subject) - offset + 3) % 3;
     return aOrder - bOrder;
   };
-  return remainingChapters().slice().sort((a, b) => (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) || baseOrder(a, b));
+  const activeChapterIds = new Set(tasks.filter(task => task.system && task.date === isoToday && task.chapterId).map(task => task.chapterId));
+  return remainingChapters().slice().sort((a, b) =>
+    (activeChapterIds.has(b.id) ? 1 : 0) - (activeChapterIds.has(a.id) ? 1 : 0) ||
+    (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) ||
+    baseOrder(a, b));
 }
 function automaticMonthlyTarget() { const list = orderedRemainingChapters(); const budget = dailyCapacityHours() * monthDaysRemaining(); return chaptersForHours(list, budget, list.length).length; }
 function ensureAutomaticSchedule() {
   let changed = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
-    if (task.system && task.date === isoToday && !task.carried && task.sv !== 2 && !task.done) { task.archived = true; changed = true; }
+    if (task.system && task.date === isoToday && !task.carried && task.sv !== 3 && !task.done) { task.archived = true; changed = true; }
     if (task.system && task.taskKind === 'pyq' && task.chapterId) {
       const chapter = chapters.find(item => item.id === task.chapterId);
       if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
@@ -598,7 +602,7 @@ function ensureAutomaticSchedule() {
     while (usedIds.has(`system-${nextId}`)) nextId++;
     const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), new Set(), false)
       .filter(item => !todaySystems.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
-    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 2 }));
+    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 3 }));
     if (route.length) changed = true;
   }
   if (changed) persistProfiles();
