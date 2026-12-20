@@ -579,13 +579,12 @@ function ensureAutomaticSchedule() {
   tasks = tasks.filter(task => !task.archived);
   const todaySystems = tasks.filter(task => task.system && task.date === isoToday);
   const undoneToday = todaySystems.filter(task => !task.done);
-  const seen = new Set(todaySystems.map(task => task.chapterId).filter(Boolean));
-  if (!isRestDay() && (undoneToday.length === 0 || seen.size < 2) && remainingChapters().length) {
+  if (!isRestDay() && (undoneToday.length === 0 || new Set(todaySystems.map(task => task.chapterId).filter(Boolean)).size < 2) && remainingChapters().length) {
     const usedIds = new Set(tasks.map(task => String(task.id)));
     let nextId = Date.now();
     while (usedIds.has(`system-${nextId}`)) nextId++;
-    const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), seen, false)
-      .filter(item => !undoneToday.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
+    const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), new Set(), false)
+      .filter(item => !todaySystems.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
     route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false }));
     if (route.length) changed = true;
   }
