@@ -660,6 +660,11 @@ function ensureAutomaticSchedule() {
   }
   if (changed) persistProfiles();
 }
+function refreshAutomaticRoute() {
+  tasks = tasks.filter(task => !(task.system && task.date === isoToday && !task.carried));
+  ensureAutomaticSchedule();
+  persistProfiles();
+}
 function renderGoalAndPace() {
   const banner = $('#paceBanner');
   const month = isoToday.slice(0, 7);
@@ -804,7 +809,7 @@ function setCountdownUnit(selector, value) { const element = $(selector); if (el
 function setExamDate() { const value = prompt('Enter your NEET exam date (YYYY-MM-DD):', examDate); if (value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00`).getTime())) { examDate = value; hasCustomExamDate = true; localStorage.setItem('pulseExamDate', examDate); render(); } }
 $('#setDateButton').addEventListener('click', setExamDate);
 $('#daysLeft').addEventListener('click', setExamDate);
-$('#addDailyPlanButton').addEventListener('click', () => { ensureAutomaticSchedule(); render(); $('#addDailyPlanButton').textContent = 'Automatic route refreshed ✓'; setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 1800); });
+$('#addDailyPlanButton').addEventListener('click', () => { refreshAutomaticRoute(); render(); $('#addDailyPlanButton').textContent = 'Automatic route refreshed ✓'; setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 1800); });
 $('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspirant’s tasks, chapter checklist, goals, and progress?')) { tasks = []; chapterState = {}; scheduleStartedAt = isoToday; persistProfiles(); render(); } });
 function applyTheme() {
   const hour = new Date().getHours();
