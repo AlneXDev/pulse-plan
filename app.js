@@ -532,12 +532,9 @@ function renderTodayTarget() {
   } else if (!route.length) {
     $('#todayTargetHeadline').textContent = 'Your route is being prepared.';
     $('#todayTargetCopy').textContent = 'The automatic study blocks will appear here in a moment.';
-  } else if (!remainingTasks && !remainingChapters().length) {
+  } else if (!remainingTasks) {
     $('#todayTargetHeadline').textContent = 'Target complete. Protect the momentum.';
     $('#todayTargetCopy').textContent = `${doneTasks} locked blocks finished across ${chaptersInRoute} chapter touchpoint${chaptersInRoute === 1 ? '' : 's'}.`;
-  } else if (!remainingTasks) {
-    $('#todayTargetHeadline').textContent = 'Today’s assigned blocks are done.';
-    $('#todayTargetCopy').textContent = 'Keep the momentum going with revision, PYQs, or a personal task.';
   } else {
     $('#todayTargetHeadline').textContent = `Finish ${remainingTasks} block${remainingTasks === 1 ? '' : 's'} across ${chaptersInRoute} chapter touchpoint${chaptersInRoute === 1 ? '' : 's'}.`;
     $('#todayTargetCopy').textContent = `${doneTasks ? `${doneTasks} complete · ` : ''}${formatDuration(remainingMinutes)} of locked work remains today.`;
@@ -634,8 +631,9 @@ function ensureAutomaticSchedule() {
   });
   tasks = tasks.filter(task => !task.archived);
   const todaySystems = tasks.filter(task => task.system && task.date === isoToday);
-  const undoneToday = todaySystems.filter(task => !task.done);
-  if (!isRestDay() && (undoneToday.length === 0 || new Set(todaySystems.map(task => task.chapterId).filter(Boolean)).size < 2) && remainingChapters().length) {
+  const hasFreshTodayRoute = todaySystems.some(task => !task.carried);
+  const hasPendingCarryover = todaySystems.some(task => task.carried && !task.done);
+  if (!isRestDay() && !hasFreshTodayRoute && !hasPendingCarryover && remainingChapters().length) {
     const usedIds = new Set(tasks.map(task => String(task.id)));
     let nextId = Date.now();
     while (usedIds.has(`system-${nextId}`)) nextId++;
