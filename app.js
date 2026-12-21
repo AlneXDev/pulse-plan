@@ -318,7 +318,7 @@ function setAuthMode(mode) {
   $('#authForm').reset();
 }
 function showAuth(mode = authMode) { document.body.classList.add('auth-locked'); setAuthMode(mode); $('#authName').focus(); }
-function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); applyActiveView(); render(); if (cloudEnabled) refreshCloudProfiles(); }
+function unlockProfile(profile) { activeProfileId = profile.id; localStorage.setItem('pulseAuthId', profile.id); loadProfile(); document.body.classList.remove('auth-locked'); applyActiveView(); render(); renderNotes(); if (cloudEnabled) { watchNotes(); refreshCloudProfiles(); } }
 async function handleAuth(event) {
   event.preventDefault();
   const name = $('#authName').value.trim();
@@ -1146,6 +1146,8 @@ if (cloudEnabled) auth.onAuthStateChanged(user => {
   loadProfile();
   document.body.classList.remove('auth-locked');
   render();
+  renderNotes();
+  watchNotes();
   refreshCloudProfiles();
 });
 setInterval(updateCountdown, 1000);
