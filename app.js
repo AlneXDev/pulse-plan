@@ -198,10 +198,21 @@ function secretHash(value) { const text = String(value); let hash = 2166136261; 
 function profileDocId(name, secret) { return `aspirant_${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${secretHash(secret)}`; }
 function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, scheduleStartedAt: doc.scheduleStartedAt || isoToday }; }
 function upsertProfile(profile) { const index = profiles.findIndex(item => item.id === profile.id); if (index >= 0) profiles[index] = { ...profiles[index], ...profile }; else profiles.push(profile); }
+function systemTaskSignature(task) { return `${task.date}|${task.chapterId || ''}|${task.taskKind || ''}|${task.topicIndex ?? ''}`; }
 function mergeProfiles(local, remote) {
   const mergedTasks = [...(local.tasks || [])];
   const known = new Set(mergedTasks.map(task => String(task.id)));
-  (remote.tasks || []).forEach(task => { if (!known.has(String(task.id))) mergedTasks.push(task); });
+  const systemSignatures = new Set(mergedTasks.filter(task => task.system).map(systemTaskSignature));
+  (remote.tasks || []).forEach(task => {
+    if (known.has(String(task.id))) return;
+    if (task.system) {
+      const signature = systemTaskSignature(task);
+      if (systemSignatures.has(signature)) return;
+      systemSignatures.add(signature);
+    }
+    known.add(String(task.id));
+    mergedTasks.push(task);
+  });
   const mergedState = { ...(remote.chapterState || {}) };
   Object.entries(local.chapterState || {}).forEach(([id, state]) => {
     const previous = mergedState[id] || {};
@@ -643,7 +654,7 @@ function orderedRemainingChapters() {
     baseOrder(a, b));
 }
 function automaticMonthlyTarget() { const list = orderedRemainingChapters(); const budget = dailyCapacityHours() * monthDaysRemaining(); return chaptersForHours(list, budget, list.length).length; }
-function ensureAutomaticSchedule() {
+function ensureAutomaticSchedule(forceFreshRoute = false) {
   let changed = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
@@ -664,7 +675,7 @@ function ensureAutomaticSchedule() {
   const todaySystems = tasks.filter(task => task.system && task.date === isoToday);
   const hasFreshTodayRoute = todaySystems.some(task => !task.carried);
   const hasPendingCarryover = todaySystems.some(task => task.carried && !task.done);
-  if (!isRestDay() && !hasFreshTodayRoute && !hasPendingCarryover && remainingChapters().length) {
+  if (!isRestDay() && (forceFreshRoute || !hasFreshTodayRoute) && !hasPendingCarryover && remainingChapters().length) {
     const usedIds = new Set(tasks.map(task => String(task.id)));
     let nextId = Date.now();
     while (usedIds.has(`system-${nextId}`)) nextId++;
@@ -676,8 +687,9 @@ function ensureAutomaticSchedule() {
   if (changed) persistProfiles();
 }
 function refreshAutomaticRoute() {
-  tasks = tasks.filter(task => !(task.system && task.date === isoToday && !task.carried));
-  ensureAutomaticSchedule();
+  const hasPendingCarryover = tasks.some(task => task.system && task.date === isoToday && task.carried && !task.done);
+  if (!hasPendingCarryover) tasks = tasks.filter(task => !(task.system && task.date === isoToday && !task.carried && !task.done));
+  ensureAutomaticSchedule(!hasPendingCarryover);
   persistProfiles();
 }
 function renderGoalAndPace() {
@@ -934,7 +946,10 @@ async function saveNote() {
 async function deleteNote() {
   if (!activeNoteId) { noteStatus('Open a note first.'); return; }
   if (!confirm('Delete this note for everyone?')) return;
-  if (cloudEnabled) await db.collection('notes').doc(activeNoteId).delete().catch(error => console.warn('Note delete failed.', error));
+  if (cloudEnabled) {
+    try { await db.collection('notes').doc(activeNoteId).delete(); }
+    catch (error) { console.warn('Note delete failed.', error); noteStatus('Could not delete the shared note. Try again.'); return; }
+  }
   notes = notes.filter(item => item.id !== activeNoteId);
   activeNoteId = null;
   localStorage.setItem('pulseNotes', JSON.stringify(notes));
@@ -943,6 +958,7 @@ async function deleteNote() {
   if ($('#noteDialog').open) $('#noteDialog').close();
 }
 let notesMigrated = false;
+let notesPendingShare = [];
 let notesListenerUid = null;
 function watchNotes() {
   if (!cloudEnabled) return;
@@ -954,10 +970,19 @@ function watchNotes() {
     const remote = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     if (!notesMigrated) {
       notesMigrated = true;
-      const localOnly = notes.filter(note => !remote.some(item => item.id === note.id));
-      for (const note of localOnly) await db.collection('notes').doc(note.id).set(note).catch(error => console.warn('Could not share a saved note.', error));
-      notes = remote.concat(localOnly);
-    } else notes = remote;
+      notesPendingShare = notes.filter(note => !remote.some(item => item.id === note.id)).map(note => note.id);
+    }
+    const merged = remote.slice();
+    for (const id of notesPendingShare.slice()) {
+      const local = notes.find(note => note.id === id);
+      if (!local || merged.some(note => note.id === id)) { notesPendingShare = notesPendingShare.filter(item => item !== id); continue; }
+      try {
+        await db.collection('notes').doc(id).set(local);
+        notesPendingShare = notesPendingShare.filter(item => item !== id);
+      } catch (error) { console.warn('Could not share a saved note yet; retrying on next update.', error); }
+      merged.push(local);
+    }
+    notes = merged;
     localStorage.setItem('pulseNotes', JSON.stringify(notes));
     renderNotes();
     if (activeNoteId && !notes.some(item => item.id === activeNoteId)) resetNoteEditor();
