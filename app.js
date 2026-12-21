@@ -393,13 +393,7 @@ async function handleAuth(event) {
   }
 }
 
-function keepCurrentScrollReachable() {
-  const scrollY = window.scrollY;
-  $('.app-shell').style.minHeight = scrollY ? `${scrollY + window.innerHeight}px` : '';
-}
-document.addEventListener('click', keepCurrentScrollReachable, true);
 function render() {
-  keepCurrentScrollReachable();
   ensureAutomaticSchedule();
   const weekDates = new Set(Array.from({ length: 7 }, (_, index) => {
     const date = new Date(today);
@@ -806,15 +800,15 @@ function applyActiveView() {
   $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
   if (view === 'aspirants') refreshCloudProfiles();
 }
-window.addEventListener('scroll', () => { if (window.scrollY === 0) $('.app-shell').style.minHeight = ''; }, { passive: true });
 $$('[data-view]').forEach(button => button.addEventListener('click', () => {
-  keepCurrentScrollReachable();
+  const scrollY = window.scrollY;
   const view = button.dataset.view;
   localStorage.setItem('pulseActiveView', view);
   document.body.dataset.view = view;
   $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view));
   $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
   if (view === 'aspirants') refreshCloudProfiles();
+  requestAnimationFrame(() => window.scrollTo(0, scrollY));
 }));
 $$('[data-filter]').forEach(button => button.addEventListener('click', () => { currentFilter = button.dataset.filter; $$('[data-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderTasks(); }));
 $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', () => { currentSyllabusFilter = button.dataset.syllabusFilter; $$('[data-syllabus-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderSyllabus(); }));

@@ -16,6 +16,7 @@
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
+  overflow-anchor: none;
   color: var(--ink);
   background: var(--paper);
   font-family: 'DM Sans', sans-serif;
