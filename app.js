@@ -938,9 +938,13 @@ async function deleteNote() {
   if ($('#noteDialog').open) $('#noteDialog').close();
 }
 let notesMigrated = false;
+let notesListenerUid = null;
 function watchNotes() {
   if (!cloudEnabled) return;
+  const uid = auth?.currentUser?.uid || null;
+  if (notesUnsub && notesListenerUid === uid) return;
   if (notesUnsub) notesUnsub();
+  notesListenerUid = uid;
   notesUnsub = db.collection('notes').onSnapshot(async snapshot => {
     const remote = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     if (!notesMigrated) {
@@ -1100,6 +1104,8 @@ async function initApp() {
   }
   const localProfiles = profiles.slice();
   const firebaseUser = cloudEnabled ? await waitForAuth() : null;
+  renderNotes();
+  watchNotes();
   if (cloudEnabled) {
     try {
       let snapshot = await db.collection('aspirants').get();
@@ -1131,13 +1137,13 @@ async function initApp() {
   applyActiveView();
   render();
   updateTimer();
-  renderNotes();
-  watchNotes();
   const activePreset = $$('.preset').find(preset => Number(preset.dataset.minutes) === selectedTimerMinutes);
   if (activePreset) { $$('.preset').forEach(preset => preset.classList.remove('active')); activePreset.classList.add('active'); }
 }
 initApp();
 if (cloudEnabled) auth.onAuthStateChanged(user => {
+  renderNotes();
+  watchNotes();
   if (!user || !document.body.classList.contains('auth-locked')) return;
   const profile = profiles.find(item => item.id === user.uid);
   if (!profile) return;
@@ -1146,8 +1152,6 @@ if (cloudEnabled) auth.onAuthStateChanged(user => {
   loadProfile();
   document.body.classList.remove('auth-locked');
   render();
-  renderNotes();
-  watchNotes();
   refreshCloudProfiles();
 });
 setInterval(updateCountdown, 1000);
