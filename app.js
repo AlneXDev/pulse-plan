@@ -487,22 +487,27 @@ function renderEstimate() {
 }
 function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (state.complete) return []; return chapter.topics.map((_, index) => index).filter(index => !state.topics[index]); }
 function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours(), seen = new Set(), carrying = false) {
-  const selected = list.slice(0, 1);
   const route = [];
   let budgetLeft = budget;
-  selected.forEach((chapter, chapterIndex) => {
-    if (seen.has(chapter.id)) return;
+  for (const chapter of list) {
+    if (seen.has(chapter.id)) continue;
+    const state = stateFor(chapter.id);
     const indexes = chapterTopicIndexes(chapter);
-    if (!indexes.length) {
-      if (!stateFor(chapter.id).pyqs) route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45, carrying });
-      return;
+    const topicHours = chapter.hours / Math.max(1, chapter.topics.length);
+    if (indexes.length) {
+      const allocation = route.length ? Math.max(topicHours, budgetLeft) : budget * .62;
+      const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
+      indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5), carrying }));
+      budgetLeft -= count * topicHours;
+      break;
     }
-    const topicHours = chapter.hours / chapter.topics.length;
-    const allocation = chapterIndex === 0 ? budget * .62 : Math.max(topicHours, budgetLeft);
-    const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
-    indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5), carrying }));
-    budgetLeft -= count * topicHours;
-  });
+    if (!state.pyqs) {
+      route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45, carrying });
+      budgetLeft -= .75;
+      if (budgetLeft <= 0) break;
+      continue;
+    }
+  }
   return route;
 }
 function renderDailyPlan() {
