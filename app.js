@@ -1,4 +1,5 @@
 const defaultExamDate = '2027-05-02';
+const defaultSyllabusTargetDate = '2027-02-01';
 const syllabusVersion = 'chapters-v2';
 const chapters = [
   { id: 'phy-01', subject: 'Physics', class: 'Class 11', title: 'Units and Measurements', topics: ['Units, dimensions and dimensional analysis', 'Significant figures and errors', 'Measurements and instruments'] },
@@ -178,10 +179,20 @@ loadProfile();
 function authEmail(name, secret) { return `${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}.${secretHash(String(name).trim() + String(secret))}@pulseplan.app`; }
 function authPassword(name, secret) { return `pp.${secretHash(String(name).trim() + String(secret))}${secretHash(String(secret) + String(name).trim())}.auth`; }
 function waitForAuth() { return new Promise(resolve => { let done = false; const unsubscribe = auth.onAuthStateChanged(user => { if (done) return; done = true; unsubscribe(); resolve(user); }); }); }
+function isValidIsoDate(value) { return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00`).getTime()); }
 function settingsFor(profile) {
-  const hours = Number(profile?.settings?.hours) || 0;
-  const difficulty = profile?.settings?.difficulty || (hours ? 'custom' : 'automatic');
-  return { hours, difficulty, restDays: Array.isArray(profile?.settings?.restDays) ? profile.settings.restDays : [], focus: profile?.settings?.focus || 'balanced' };
+  const rawHours = Number(profile?.settings?.hours) || 0;
+  const allowedDifficulty = new Set(['automatic', 'light', 'steady', 'intensive', 'custom']);
+  const rawDifficulty = profile?.settings?.difficulty || (rawHours ? 'custom' : 'automatic');
+  const difficulty = allowedDifficulty.has(rawDifficulty) ? rawDifficulty : 'automatic';
+  const hours = difficulty === 'custom' && rawHours >= 1 && rawHours <= 16 ? rawHours : 0;
+  const restDays = Array.isArray(profile?.settings?.restDays)
+    ? [...new Set(profile.settings.restDays.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))]
+    : [];
+  const allowedFocus = new Set(['balanced', 'Physics', 'Chemistry', 'Biology']);
+  const focus = allowedFocus.has(profile?.settings?.focus) ? profile.settings.focus : 'balanced';
+  const syllabusTarget = isValidIsoDate(profile?.settings?.syllabusTargetDate) ? profile.settings.syllabusTargetDate : defaultSyllabusTargetDate;
+  return { hours, difficulty, restDays, focus, syllabusTargetDate: syllabusTarget };
 }
 let syncStatus = 'local';
 let saveTimer = null;
@@ -278,6 +289,7 @@ async function refreshCloudProfiles() {
       if (current) {
         current.tasks = tasks;
         current.chapterState = chapterState;
+        current.settings = planSettings;
         current.rev = active.rev;
       } else profiles.push(active);
     }
@@ -415,6 +427,11 @@ function render() {
   $('#streakValue').textContent = `${streak} day streak`;
   $('#examDateText').textContent = `${hasCustomExamDate ? 'Exam' : 'Expected'} · ${formatDate(examDate)}`;
   $('#syllabusExamDate').textContent = formatDate(examDate).toUpperCase();
+  const targetStrip = $('#syllabusTargetStrip');
+  if (targetStrip) {
+    const revDays = revisionBufferDays();
+    targetStrip.textContent = `Syllabus target · ${formatDate(syllabusTargetDate())}${revDays > 0 ? ` · ${revDays}d for revision & PYQs` : ''}`;
+  }
   renderTasks();
   renderSubjects();
   renderProgress();
@@ -443,7 +460,7 @@ function renderTasks() {
   if (currentFilter === 'done') filtered = tasks.filter(task => task.done);
   $('#allTasks').innerHTML = filtered.length ? filtered.map(taskMarkup).join('') : '<div class="empty-state">No tasks here yet.</div>';
   $('#planTaskTotal').textContent = `${filtered.length} task${filtered.length === 1 ? '' : 's'}`;
-  $$('[data-toggle]').forEach(button => button.addEventListener('click', () => { const task = tasks.find(item => String(item.id) === String(button.dataset.toggle)); if (!task) return; task.done = !task.done; if (task.system && task.chapterId) { const chapter = chapters.find(item => item.id === task.chapterId); const state = stateFor(task.chapterId); const next = { ...state }; if (task.taskKind === 'topic') next.topics = { ...state.topics, [task.topicIndex]: task.done }; if (task.taskKind === 'pyq') next.pyqs = task.done; next.complete = chapter ? chapter.topics.every((_, index) => next.topics[index]) && next.pyqs : false; next.completedAt = next.complete ? isoToday : null; chapterState[task.chapterId] = next; } save(); render(); }));
+  $$('[data-toggle]').forEach(button => button.addEventListener('click', () => { const task = tasks.find(item => String(item.id) === String(button.dataset.toggle)); if (!task) return; task.done = !task.done; if (task.system && task.chapterId) { const chapter = chapters.find(item => item.id === task.chapterId); const state = stateFor(task.chapterId); const next = { ...state, topics: { ...(state.topics || {}) } }; if (task.taskKind === 'topic') next.topics[task.topicIndex] = task.done; if (task.taskKind === 'pyq') next.pyqs = task.done; next.complete = chapter ? chapter.topics.every((_, index) => next.topics?.[index]) && Boolean(next.pyqs) : false; next.completedAt = next.complete ? isoToday : null; chapterState[task.chapterId] = next; } save(); render(); }));
   $$('[data-delete]').forEach(button => button.addEventListener('click', () => { const task = tasks.find(item => String(item.id) === String(button.dataset.delete)); if (!task || task.system) return; tasks = tasks.filter(item => String(item.id) !== String(task.id)); save(); render(); }));
 }
 function renderSubjects() {
@@ -480,17 +497,46 @@ function renderSyllabus() {
 function updateChapter(id, patch) { const next = { ...stateFor(id), ...patch }; if (Object.prototype.hasOwnProperty.call(patch, 'complete')) next.completedAt = patch.complete ? isoToday : null; chapterState[id] = next; saveSyllabus(); render(); const card = document.querySelector(`[data-chapter-card="${id}"]`); if (card) card.open = true; }
 function renderEstimate() {
   const left = remainingChapters().length;
-  const completed = completedChapters().length;
-  const remainingHours = remainingChapters().reduce((sum, chapter) => sum + chapter.hours, 0);
-  const days = daysToExam();
+  const info = projectedFinishInfo();
+  const targetIso = syllabusTargetDate();
+  const targetLabel = formatDate(targetIso);
+  const revDays = revisionBufferDays();
+  const daysLabel = $('#syllabusTargetDaysLabel');
   $('#remainingChapters').textContent = left;
-  $('#remainingHours').textContent = `${remainingHours}h`;
-  $('#examDaysLeft').textContent = left ? days : '—';
-  if (left === 0) { $('#estimateHeadline').textContent = 'Syllabus complete'; $('#estimateCopy').textContent = 'Every chapter is marked complete.'; }
-  else { const finish = new Date(today.getTime() + days * 86400000); $('#estimateHeadline').textContent = `~${days} days`; $('#estimateCopy').textContent = `Automatic route reaches a first pass around ${finish.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.`; }
+  $('#remainingHours').textContent = `${Math.round(info.remHours * 10) / 10}h`;
+  $('#examDaysLeft').textContent = left ? info.studyDays : '—';
+  if (daysLabel) daysLabel.textContent = `study days to ${targetLabel}`;
+  const noteEl = $('#estimateNote');
+  if (left === 0) {
+    $('#estimateHeadline').textContent = 'Syllabus complete';
+    $('#estimateCopy').textContent = `Every chapter is marked complete. Use the ${daysToExam()} days left until ${formatDate(examDate)} for revision, PYQs, and mock tests.`;
+    if (noteEl) noteEl.textContent = 'First pass complete — focus on full-syllabus revision and mocks.';
+  } else if (planSettings.difficulty === 'automatic') {
+    const capWarn = info.requiredHours > 16
+      ? ` Needed pace (${info.requiredHours.toFixed(1)}h/study day) exceeds 16h — capped at 16h/day.`
+      : '';
+    $('#estimateHeadline').textContent = `${info.capacity.toFixed(1)}h / day`;
+    $('#estimateCopy').textContent = `Target finish: ${targetLabel} (${info.studyDays} study day${info.studyDays === 1 ? '' : 's'} left for your remaining syllabus).${capWarn}`;
+    if (noteEl) noteEl.textContent = revDays > 0
+      ? `Finishing by ${targetLabel} leaves ${revDays} days before ${formatDate(examDate)} for revision, PYQs, and mocks.`
+      : 'Rough hours cover remaining unchecked subtopics and chapter PYQ blocks.';
+  } else {
+    const finishLabel = formatDate(info.finishIso);
+    $('#estimateHeadline').textContent = `~${info.neededStudyDays} study days`;
+    if (info.daysDiff > 0) {
+      $('#estimateCopy').textContent = `At ${info.capacity}h/day, you finish around ${finishLabel} — ${info.daysDiff} day${info.daysDiff === 1 ? '' : 's'} past ${targetLabel}. Switch to Automatic (~${info.requiredHours.toFixed(1)}h/day) to finish on time.`;
+    } else if (info.daysDiff < 0) {
+      $('#estimateCopy').textContent = `At ${info.capacity}h/day, you finish around ${finishLabel} — ${Math.abs(info.daysDiff)} day${Math.abs(info.daysDiff) === 1 ? '' : 's'} ahead of ${targetLabel}.`;
+    } else {
+      $('#estimateCopy').textContent = `At ${info.capacity}h/day, you hit ${targetLabel} right on time.`;
+    }
+    if (noteEl) noteEl.textContent = revDays > 0
+      ? `Goal is ${targetLabel} so ${revDays} days remain before ${formatDate(examDate)} for revision, PYQs, and mocks.`
+      : 'Rough hours cover remaining unchecked subtopics and chapter PYQ blocks.';
+  }
   renderDailyPlan();
 }
-function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (state.complete) return []; return chapter.topics.map((_, index) => index).filter(index => !state.topics[index]); }
+function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (state.complete) return []; return chapter.topics.map((_, index) => index).filter(index => !state.topics?.[index]); }
 function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours(), seen = new Set(), carrying = false) {
   const route = [];
   let budgetLeft = budget;
@@ -500,7 +546,7 @@ function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapaci
     const indexes = chapterTopicIndexes(chapter);
     const topicHours = chapter.hours / Math.max(1, chapter.topics.length);
     if (indexes.length) {
-      const allocation = route.length ? Math.max(topicHours, budgetLeft) : budget * .62;
+      const allocation = Math.max(topicHours, budgetLeft);
       const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
       indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5), carrying }));
       budgetLeft -= count * topicHours;
@@ -561,18 +607,28 @@ function renderThreeDayRoute() {
   const projectedState = Object.fromEntries(Object.entries(savedChapterState).map(([id, state]) => [id, { ...state, topics: { ...(state.topics || {}) } }]));
   chapterState = projectedState;
   const dayTasks = [];
+  const dayRestFlags = [];
   const capacityMinutes = dailyCapacityHours() * 60;
   const applyProjectedCompletion = item => {
     const state = stateFor(item.chapter.id);
-    if (item.kind === 'topic') chapterState[item.chapter.id] = { ...state, topics: { ...state.topics, [item.topicIndex]: true } };
+    if (item.kind === 'topic') chapterState[item.chapter.id] = { ...state, topics: { ...(state.topics || {}), [item.topicIndex]: true } };
     if (item.kind === 'pyq') chapterState[item.chapter.id] = { ...state, pyqs: true, complete: item.chapter.topics.every((_, index) => state.topics?.[index]) };
   };
   try {
     const todayTasks = tasks.filter(task => task.system && task.date === isoToday);
-    let nextRoute = (todayTasks.length ? todayTasks : buildDailyRoute()).map(task => ({ ...task, kind: task.taskKind || task.kind, chapter: chapters.find(item => item.id === task.chapterId) || task.chapter }));
+    dayRestFlags[0] = !todayTasks.length && isRestDay(today);
+    const nextRoute = todayTasks.map(task => ({ ...task, kind: task.taskKind || task.kind, chapter: chapters.find(item => item.id === task.chapterId) || task.chapter }));
     dayTasks[0] = nextRoute.slice();
-    nextRoute.forEach(applyProjectedCompletion);
+    nextRoute.forEach(item => { if (item.chapter) applyProjectedCompletion(item); });
     for (let dayIndex = 1; dayIndex < 3; dayIndex++) {
+      const futureDate = new Date(`${isoToday}T12:00:00`);
+      futureDate.setDate(futureDate.getDate() + dayIndex);
+      if (isRestDay(futureDate)) {
+        dayRestFlags[dayIndex] = true;
+        dayTasks.push([]);
+        continue;
+      }
+      dayRestFlags[dayIndex] = false;
       let route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
       const projectedDay = [];
       let usedMinutes = 0;
@@ -594,65 +650,151 @@ function renderThreeDayRoute() {
     tasks = savedTasks;
     chapterState = savedChapterState;
   }
-  if (dayTasks.every(route => !route.length)) { $('#threeDayRoute').innerHTML = '<div class="empty-state">Three-day sprint complete. Use the time for revision and mocks.</div>'; return; }
+  if (dayTasks.every((route, idx) => !route.length && !dayRestFlags[idx])) { $('#threeDayRoute').innerHTML = '<div class="empty-state">Three-day sprint complete. Use the time for revision and mocks.</div>'; return; }
   const rows = dayTasks.map((route, dayIndex) => {
     const dayLabel = dayIndex === 0 ? 'TODAY' : dayIndex === 1 ? 'TOMORROW' : 'DAY 03';
     const statusLabel = dayIndex === 0 ? 'NOW' : dayIndex === 1 ? 'TOMORROW' : 'UP NEXT';
+    if (dayRestFlags[dayIndex]) {
+      return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>Rest day</strong><small>No automatic blocks scheduled</small></div><span class="sprint-status">${statusLabel}</span></div>`;
+    }
     const titles = route.map(item => item.title);
-    const detail = route.length ? `${route.length} planned block${route.length === 1 ? '' : 's'} · topics before chapter PYQs` : 'No first-pass blocks projected';
-    return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${titles.length ? titles.map(escapeHtml).join(' · ') : 'Revision block'}</strong><small>${detail}</small></div><span class="sprint-status">${statusLabel}</span></div>`;
+    const detail = route.length ? `${route.length} planned block${route.length === 1 ? '' : 's'} · topics before chapter PYQs` : (dayIndex === 0 && !remainingChapters().length ? 'Syllabus complete' : 'No first-pass blocks projected');
+    return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${titles.length ? titles.map(escapeHtml).join(' · ') : 'Revision & PYQs'}</strong><small>${detail}</small></div><span class="sprint-status">${statusLabel}</span></div>`;
   }).join('');
   $('#threeDayRoute').innerHTML = rows;
 }
+function toIsoDate(date) { return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+function syllabusTargetDate() { return isValidIsoDate(planSettings?.syllabusTargetDate) ? planSettings.syllabusTargetDate : defaultSyllabusTargetDate; }
+function chapterRemainingHours(chapter) {
+  const state = stateFor(chapter.id);
+  if (state.complete) return 0;
+  const totalTopics = Math.max(1, chapter.topics.length);
+  const uncheckedTopics = chapterTopicIndexes(chapter).length;
+  return chapter.hours * (uncheckedTopics / totalTopics) + (state.pyqs ? 0 : 0.75);
+}
+function remainingSyllabusHours() { return remainingChapters().reduce((sum, chapter) => sum + chapterRemainingHours(chapter), 0); }
 function monthLabel(month) { return new Date(`${month}-01T12:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); }
 function chaptersDoneInMonth(month) { return chapters.filter(chapter => stateFor(chapter.id).complete && stateFor(chapter.id).completedAt && stateFor(chapter.id).completedAt.startsWith(month)).length; }
 function daysToExam() { return Math.max(1, Math.ceil((new Date(`${examDate}T14:00:00`).getTime() - Date.now()) / 86400000)); }
-function routeHoursPerDay() { const hours = remainingChapters().reduce((sum, chapter) => sum + chapter.hours, 0); return hours ? hours / daysToExam() : 0; }
-function isRestDay(date = today) { return planSettings.restDays.includes(date.getDay()); }
+function revisionBufferDays() {
+  const target = new Date(`${syllabusTargetDate()}T12:00:00`);
+  const exam = new Date(`${examDate}T12:00:00`);
+  return Math.max(0, Math.round((exam - target) / 86400000));
+}
+function studyDaysBetween(startIso, endIso, inclusiveEnd = true) {
+  const rest = new Set(Array.isArray(planSettings?.restDays) ? planSettings.restDays : []);
+  const cursor = new Date(`${startIso}T12:00:00`);
+  const end = new Date(`${endIso}T12:00:00`);
+  if ((inclusiveEnd && end < cursor) || (!inclusiveEnd && end <= cursor)) return 1;
+  let count = 0;
+  while (inclusiveEnd ? cursor <= end : cursor < end) {
+    if (rest.size >= 7 || !rest.has(cursor.getDay())) count++;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return Math.max(1, count);
+}
+function calendarDaysToSyllabusTarget() {
+  const start = new Date(`${isoToday}T12:00:00`);
+  const end = new Date(`${syllabusTargetDate()}T12:00:00`);
+  return Math.max(1, Math.round((end - start) / 86400000));
+}
+function studyDaysToSyllabusTarget() { return studyDaysBetween(isoToday, syllabusTargetDate(), false); }
+function routeHoursPerDay() { const hours = remainingSyllabusHours(); return hours ? hours / studyDaysToSyllabusTarget() : 0; }
+function isRestDay(date = today) { return Array.isArray(planSettings?.restDays) && planSettings.restDays.includes(date.getDay()); }
 function dailyCapacityHours() {
   if (!remainingChapters().length) return 0;
   const presetHours = { light: 3, steady: 5, intensive: 7 };
   if (presetHours[planSettings.difficulty]) return presetHours[planSettings.difficulty];
   if (planSettings.difficulty === 'custom' && Number(planSettings.hours) > 0) return Number(planSettings.hours);
-  return Math.max(6, routeHoursPerDay());
+  return Math.min(16, Math.max(1, Math.ceil(routeHoursPerDay() * 2) / 2));
 }
-function monthDaysRemaining() { const monthDate = new Date(`${isoToday.slice(0, 7)}-01T12:00:00`); const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate(); return Math.max(1, daysInMonth - today.getDate() + 1); }
-function chaptersForHours(list, budget, maxCount = 3) { if (!list.length) return []; const chosen = []; let total = 0; for (const chapter of list) { if (!chosen.length || (chosen.length < maxCount && total + chapter.hours <= budget * 1.15)) { chosen.push(chapter); total += chapter.hours; } if (total >= budget) break; } return chosen; }
+function projectedFinishInfo() {
+  const remHours = remainingSyllabusHours();
+  const calDays = calendarDaysToSyllabusTarget();
+  const studyDays = studyDaysToSyllabusTarget();
+  const capacity = dailyCapacityHours();
+  if (!remHours || !remainingChapters().length) {
+    return { complete: true, remHours: 0, calDays, studyDays, requiredHours: 0, capacity: 0, finishIso: isoToday, neededStudyDays: 0, daysDiff: 0 };
+  }
+  const requiredHours = remHours / studyDays;
+  const neededStudyDays = Math.ceil(remHours / Math.max(0.5, capacity));
+  const rest = new Set(Array.isArray(planSettings?.restDays) ? planSettings.restDays : []);
+  const cursor = new Date(`${isoToday}T12:00:00`);
+  let counted = 0;
+  for (let safety = 0; safety < 1000 && counted < neededStudyDays; safety++) {
+    if (rest.size >= 7 || !rest.has(cursor.getDay())) counted++;
+    if (counted < neededStudyDays) cursor.setDate(cursor.getDate() + 1);
+  }
+  const finishIso = toIsoDate(cursor);
+  const daysDiff = Math.round((new Date(`${finishIso}T12:00:00`) - new Date(`${syllabusTargetDate()}T12:00:00`)) / 86400000);
+  return { complete: false, remHours, calDays, studyDays, requiredHours, capacity, finishIso, neededStudyDays, daysDiff };
+}
+function monthDaysRemaining() {
+  const monthDate = new Date(`${isoToday.slice(0, 7)}-01T12:00:00`);
+  const lastDay = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0);
+  const targetMinusOne = new Date(`${syllabusTargetDate()}T12:00:00`);
+  targetMinusOne.setDate(targetMinusOne.getDate() - 1);
+  const capDate = targetMinusOne < lastDay ? targetMinusOne : lastDay;
+  const todayMid = new Date(`${isoToday}T12:00:00`);
+  const capIso = toIsoDate(capDate < todayMid ? todayMid : capDate);
+  return studyDaysBetween(isoToday, capIso, true);
+}
+function chaptersForHours(list, budget, maxCount = 3) {
+  if (!list.length) return [];
+  const chosen = [];
+  let total = 0;
+  for (const chapter of list) {
+    const hours = chapterRemainingHours(chapter);
+    if (!chosen.length || (chosen.length < maxCount && total + hours <= budget * 1.15)) {
+      chosen.push(chapter);
+      total += hours;
+    }
+    if (total >= budget) break;
+  }
+  return chosen;
+}
 function chapterStarted(chapter) { const state = stateFor(chapter.id); return Boolean(state.pyqs || chapter.topics.some((_, index) => state.topics?.[index])); }
 function orderedRemainingChapters() {
   const order = ['Physics', 'Chemistry', 'Biology'];
-  const focus = planSettings.focus;
-  const offset = Math.floor((Date.now() - new Date(`${examDate}T14:00:00`).getTime()) / 86400000) % 3;
-  const baseOrder = (a, b) => {
-    if (focus && focus !== 'balanced') return (a.subject === focus ? 0 : 1) - (b.subject === focus ? 0 : 1);
-    const aOrder = (order.indexOf(a.subject) - offset + 3) % 3;
-    const bOrder = (order.indexOf(b.subject) - offset + 3) % 3;
-    return aOrder - bOrder;
-  };
+  const focus = planSettings.focus && planSettings.focus !== 'balanced' ? planSettings.focus : null;
+  const rawOffset = Math.floor((Date.now() - new Date(`${syllabusTargetDate()}T12:00:00`).getTime()) / 86400000);
+  const offset = ((rawOffset % 3) + 3) % 3;
   const todayRoute = tasks.filter(task => task.system && task.date === isoToday && task.chapterId);
   const activeChapterIds = new Set(todayRoute.map(task => task.chapterId));
   const lastTodayChapter = chapters.find(chapter => chapter.id === todayRoute.at(-1)?.chapterId);
-  const nextSubject = lastTodayChapter
-    ? order[(order.indexOf(lastTodayChapter.subject) + 1) % order.length]
-    : null;
-  const subjectOrder = nextSubject
-    ? [nextSubject, ...order.filter(subject => subject !== nextSubject)]
-    : focus && focus !== 'balanced'
-      ? [focus, ...order.filter(subject => subject !== focus)]
-      : order.slice(offset).concat(order.slice(0, offset));
+  let subjectOrder;
+  if (focus) {
+    const others = order.filter(subject => subject !== focus);
+    const lastNonFocus = [...todayRoute].reverse().map(task => chapters.find(item => item.id === task.chapterId)).find(item => item && item.subject !== focus);
+    const firstOther = lastNonFocus ? others[(others.indexOf(lastNonFocus.subject) + 1) % others.length] : others[0];
+    const secondOther = others.find(subject => subject !== firstOther);
+    subjectOrder = lastTodayChapter?.subject === focus ? [firstOther, secondOther, focus] : [focus, firstOther, secondOther];
+  } else if (lastTodayChapter) {
+    const nextIdx = (order.indexOf(lastTodayChapter.subject) + 1) % order.length;
+    subjectOrder = [order[nextIdx], order[(nextIdx + 1) % 3], order[(nextIdx + 2) % 3]];
+  } else {
+    subjectOrder = [order[offset], order[(offset + 1) % 3], order[(offset + 2) % 3]];
+  }
   const subjectRank = subject => subjectOrder.indexOf(subject);
   return remainingChapters().slice().sort((a, b) =>
     (activeChapterIds.has(b.id) ? 1 : 0) - (activeChapterIds.has(a.id) ? 1 : 0) ||
     subjectRank(a.subject) - subjectRank(b.subject) ||
     (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) ||
-    baseOrder(a, b));
+    chapters.indexOf(a) - chapters.indexOf(b));
 }
-function automaticMonthlyTarget() { const list = orderedRemainingChapters(); const budget = dailyCapacityHours() * monthDaysRemaining(); return chaptersForHours(list, budget, list.length).length; }
+function automaticMonthlyTarget() {
+  const list = orderedRemainingChapters();
+  const doneThisMonth = chaptersDoneInMonth(isoToday.slice(0, 7));
+  if (!list.length) return doneThisMonth;
+  const budget = dailyCapacityHours() * monthDaysRemaining();
+  return doneThisMonth + chaptersForHours(list, budget, list.length).length;
+}
 function ensureAutomaticSchedule(forceFreshRoute = false) {
   let changed = false;
+  let replacedStaleFresh = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
-    if (task.system && task.date === isoToday && !task.carried && task.sv !== 5 && !task.done) { task.archived = true; changed = true; }
+    if (task.system && task.date === isoToday && !task.carried && task.sv !== 6 && !task.done) { task.archived = true; changed = true; replacedStaleFresh = true; }
     if (task.system && task.taskKind === 'pyq' && task.chapterId) {
       const chapter = chapters.find(item => item.id === task.chapterId);
       if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
@@ -669,13 +811,13 @@ function ensureAutomaticSchedule(forceFreshRoute = false) {
   const todaySystems = tasks.filter(task => task.system && task.date === isoToday);
   const hasFreshTodayRoute = todaySystems.some(task => !task.carried);
   const hasPendingCarryover = todaySystems.some(task => task.carried && !task.done);
-  if (!isRestDay() && (forceFreshRoute || !hasFreshTodayRoute) && !hasPendingCarryover && remainingChapters().length) {
+  if (!isRestDay() && (forceFreshRoute || replacedStaleFresh || !hasFreshTodayRoute) && !hasPendingCarryover && remainingChapters().length) {
     const usedIds = new Set(tasks.map(task => String(task.id)));
     let nextId = Date.now();
     while (usedIds.has(`system-${nextId}`)) nextId++;
     const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), new Set(), false)
       .filter(item => !todaySystems.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
-    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 5 }));
+    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 6 }));
     if (route.length) changed = true;
   }
   if (changed) persistProfiles();
@@ -691,26 +833,35 @@ function renderGoalAndPace() {
   const month = isoToday.slice(0, 7);
   const target = automaticMonthlyTarget();
   const done = chaptersDoneInMonth(month);
-  const planElapsedDays = Math.max(0, Math.floor((new Date(`${isoToday}T12:00:00`) - new Date(`${scheduleStartedAt}T12:00:00`)) / 86400000));
-  const expected = target ? target * planElapsedDays / Math.max(1, monthDaysRemaining()) : 0;
+  const remLeft = remainingChapters().length;
+  const targetLabel = formatDate(syllabusTargetDate());
+  const planStartIso = scheduleStartedAt > `${month}-01` ? scheduleStartedAt : `${month}-01`;
+  const monthLastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0);
+  const targetMinusOne = new Date(`${syllabusTargetDate()}T12:00:00`);
+  targetMinusOne.setDate(targetMinusOne.getDate() - 1);
+  const monthCapDate = targetMinusOne < monthLastDay ? targetMinusOne : monthLastDay;
+  const monthCapIso = toIsoDate(monthCapDate < new Date(`${planStartIso}T12:00:00`) ? new Date(`${planStartIso}T12:00:00`) : monthCapDate);
+  const totalStudyDaysInWindow = studyDaysBetween(planStartIso, monthCapIso, true);
+  const elapsedStudyDays = isoToday > planStartIso ? studyDaysBetween(planStartIso, isoToday, false) : 0;
+  const expected = target ? Math.min(target, target * elapsedStudyDays / Math.max(1, totalStudyDaysInWindow)) : 0;
   const behind = Math.max(0, Math.ceil(expected - done));
   const progress = target ? Math.min(100, Math.round(done / target * 100)) : 0;
   const dailyHours = dailyCapacityHours();
-  const dailyRoute = buildDailyRoute();
-  const dailyChapterCount = new Set(dailyRoute.map(item => item.chapter.id)).size;
-  $('#autoGoalHeadline').textContent = target ? `${target} chapters is the month’s load.` : 'Syllabus complete.';
-  $('#autoGoalCopy').textContent = target ? `Calculated from ${remainingChapters().length} unfinished chapters, their rough hours, and the exam countdown.` : 'There is no remaining first-pass syllabus.';
+  const dailyRoute = tasks.filter(task => task.system && task.date === isoToday);
+  const dailyChapterCount = new Set(dailyRoute.map(task => task.chapterId)).size || new Set(buildDailyRoute().map(item => item.chapter.id)).size;
+  $('#autoGoalHeadline').textContent = remLeft ? `${target} chapters is the month’s load.` : 'Syllabus complete.';
+  $('#autoGoalCopy').textContent = remLeft ? `Calculated from ${remLeft} unfinished chapter${remLeft === 1 ? '' : 's'}, remaining hours, rest days, and your ${targetLabel} target.` : 'There is no remaining first-pass syllabus.';
   $('#autoMonthTarget').textContent = target || '0';
-  $('#autoDailyTarget').textContent = dailyChapterCount || '0';
+  $('#autoDailyTarget').textContent = remLeft ? (dailyChapterCount || '0') : '0';
   $('#autoDailyHours').textContent = dailyHours ? `${dailyHours.toFixed(1)}h` : '0h';
   $('#goalMonthLabel').textContent = monthLabel(month).toUpperCase();
   $('#goalProgressText').textContent = `${done} / ${target} chapters`;
-  $('#goalProgressCopy').textContent = target ? `${Math.max(0, target - done)} left in the automatic route.` : 'No chapters left.';
+  $('#goalProgressCopy').textContent = remLeft ? `${Math.max(0, target - done)} left this month · target ${targetLabel}.` : 'No chapters left.';
   $('#goalProgressBar').style.width = `${progress}%`;
   banner.classList.remove('pace-neutral', 'pace-behind', 'pace-normal', 'pace-fast');
-  if (!target) {
+  if (!remLeft) {
     $('#paceLabel').textContent = 'COMPLETE';
-    $('#paceCopy').textContent = 'Every current chapter is complete.';
+    $('#paceCopy').textContent = 'Every current chapter is complete. Time for revision & PYQs.';
     $('#paceBannerText').textContent = 'SYLLABUS COMPLETE — KEEP REVISING';
     $('#paceBannerCopy').textContent = 'No first-pass chapters remain.';
     $('#paceBannerValue').textContent = '80/80';
@@ -719,9 +870,9 @@ function renderGoalAndPace() {
     $('#paceLabel').textContent = 'FALLING BEHIND';
     const carried = tasks.filter(task => task.carried && !task.done).length;
     const count = Math.max(behind, carried);
-    $('#paceCopy').textContent = `${count} item${count === 1 ? '' : 's'} need catching up.`;
+    $('#paceCopy').textContent = `${count} item${count === 1 ? '' : 's'} need catching up to stay on track for ${targetLabel}.`;
     $('#paceBannerText').textContent = carried ? `YOU’RE FALLING BEHIND — ${count} ITEM${count === 1 ? '' : 'S'} CARRIED FORWARD` : `YOU’RE FALLING BEHIND — ${count} CHAPTER${count === 1 ? '' : 'S'} TO CATCH UP`;
-    $('#paceBannerCopy').textContent = carried ? 'Finish the carried route before adding more personal tasks.' : 'Keep today’s locked route moving before the day closes.';
+    $('#paceBannerCopy').textContent = carried ? 'Finish the carried route before adding more personal tasks.' : `Keep today’s locked route moving to hit ${targetLabel}.`;
     $('#paceBannerValue').textContent = `${done}/${target}`;
     banner.classList.add('pace-behind');
   } else if (done >= target && target > 0) {
@@ -733,16 +884,16 @@ function renderGoalAndPace() {
     banner.classList.add('pace-fast');
   } else if (done > expected * 1.15) {
     $('#paceLabel').textContent = 'FAST';
-    $('#paceCopy').textContent = 'You are ahead of the pace needed for this month.';
+    $('#paceCopy').textContent = `You are ahead of the pace needed to finish by ${targetLabel}.`;
     $('#paceBannerText').textContent = 'YOU’RE AHEAD — KEEP THE PRESSURE ON';
-    $('#paceBannerCopy').textContent = `${done} chapters completed · ${target - done} left.`;
+    $('#paceBannerCopy').textContent = `${done} chapters completed · ${Math.max(0, target - done)} left.`;
     $('#paceBannerValue').textContent = `${done}/${target}`;
     banner.classList.add('pace-fast');
   } else {
     $('#paceLabel').textContent = 'NORMAL';
-    $('#paceCopy').textContent = `${target - done} chapters left in this month’s automatic load.`;
+    $('#paceCopy').textContent = `${Math.max(0, target - done)} chapters left this month to stay on track for ${targetLabel}.`;
     $('#paceBannerText').textContent = 'PACE IS NORMAL — KEEP MOVING';
-    $('#paceBannerCopy').textContent = `${done} completed · ${target - done} remaining this month.`;
+    $('#paceBannerCopy').textContent = `${done} completed · ${Math.max(0, target - done)} remaining this month.`;
     $('#paceBannerValue').textContent = `${done}/${target}`;
     banner.classList.add('pace-normal');
   }
@@ -1000,30 +1151,77 @@ $$('#formatToolbar button').forEach(button => {
 });
 $('#noteBlock').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('formatBlock', false, event.target.value); });
 $('#noteSize').addEventListener('change', event => { $('#noteEditor').focus(); document.execCommand('fontSize', false, event.target.value); });
-function openSettings() {
+function syncSettingsForm() {
   const difficulty = planSettings.difficulty || 'automatic';
   $$('[name="workload"]').forEach(input => { input.checked = input.value === difficulty; });
   $('#settingHours').value = planSettings.hours || '';
   updateCustomHoursField();
   $$('[data-rest-day]').forEach(input => { input.checked = planSettings.restDays.includes(Number(input.dataset.restDay)); });
+  updateRestDaySelection();
   $('#settingFocus').value = planSettings.focus || 'balanced';
+  const targetInput = $('#settingSyllabusTarget');
+  if (targetInput) targetInput.value = syllabusTargetDate();
+}
+function openSettings() {
+  syncSettingsForm();
   $('#settingsNote').textContent = cloudEnabled ? 'Saved with this aspirant and synced.' : 'Saved in this browser.';
   $('#settingsDialog').showModal();
 }
 $('#settingsButton').addEventListener('click', openSettings);
 function updateCustomHoursField() {
-  const custom = $('[name="workload"]:checked')?.value === 'custom';
+  const selected = $('[name="workload"]:checked')?.value || 'automatic';
+  const custom = selected === 'custom';
   $('#settingHours').disabled = !custom;
   $('#settingHoursLabel').classList.toggle('is-disabled', !custom);
+  $$('.workload-option').forEach(option => {
+    const input = option.querySelector('input[name="workload"]');
+    option.classList.toggle('is-selected', Boolean(input?.checked));
+  });
+}
+function updateRestDaySelection() {
+  $$('#restDays label').forEach(label => {
+    const input = label.querySelector('input[data-rest-day]');
+    label.classList.toggle('is-selected', Boolean(input?.checked));
+  });
 }
 $$('[name="workload"]').forEach(input => input.addEventListener('change', updateCustomHoursField));
+$$('[data-rest-day]').forEach(input => input.addEventListener('change', updateRestDaySelection));
 $('#closeSettings').addEventListener('click', () => $('#settingsDialog').close());
 $('#saveSettingsButton').addEventListener('click', () => {
-  const hours = Number($('#settingHours').value);
+  const rawHours = $('#settingHours').value.trim();
+  const hours = Number(rawHours);
   const difficulty = $('[name="workload"]:checked')?.value || 'automatic';
-  planSettings = { hours: difficulty === 'custom' && hours >= 1 && hours <= 16 ? hours : 0, difficulty, restDays: $$('[data-rest-day]').filter(input => input.checked).map(input => Number(input.dataset.restDay)), focus: $('#settingFocus').value };
-  refreshAutomaticRoute(); render();
-  $('#settingsNote').textContent = 'Settings saved.';
+  if (difficulty === 'custom' && (!rawHours || Number.isNaN(hours) || hours < 1 || hours > 16)) {
+    $('#settingsNote').textContent = 'Enter custom hours between 1 and 16.';
+    $('#settingHours').focus();
+    return;
+  }
+  const restDays = $$('[data-rest-day]').filter(input => input.checked).map(input => Number(input.dataset.restDay));
+  if (restDays.length >= 7) {
+    $('#settingsNote').textContent = 'Keep at least 1 study day per week.';
+    return;
+  }
+  const targetInput = $('#settingSyllabusTarget');
+  const nextTarget = targetInput ? targetInput.value.trim() : syllabusTargetDate();
+  if (!isValidIsoDate(nextTarget)) {
+    $('#settingsNote').textContent = 'Pick a valid syllabus finish target date.';
+    if (targetInput) targetInput.focus();
+    return;
+  }
+  const hasPendingCarryover = tasks.some(task => task.system && task.date === isoToday && task.carried && !task.done);
+  planSettings = {
+    hours: difficulty === 'custom' ? hours : 0,
+    difficulty,
+    restDays,
+    focus: $('#settingFocus').value || 'balanced',
+    syllabusTargetDate: nextTarget
+  };
+  refreshAutomaticRoute();
+  render();
+  const cap = dailyCapacityHours();
+  $('#settingsNote').textContent = hasPendingCarryover
+    ? `Settings saved (${cap ? `${cap.toFixed(1)}h/day` : 'target done'}). Pending carryover preserved.`
+    : `Settings saved — route updated for ${cap ? `${cap.toFixed(1)}h/day` : 'complete syllabus'} (target ${formatDate(nextTarget)}).`;
 });
 $('#exportButton').addEventListener('click', () => {
   const profile = profiles.find(item => item.id === activeProfileId);
@@ -1045,6 +1243,7 @@ $('#importFile').addEventListener('change', async (event) => {
     chapterState = data.chapterState;
     scheduleStartedAt = data.scheduleStartedAt || isoToday;
     planSettings = settingsFor({ settings: data.settings });
+    syncSettingsForm();
     save(); render();
     $('#settingsNote').textContent = 'Backup restored.';
   } catch (error) { $('#settingsNote').textContent = 'Could not read that backup.'; }
@@ -1052,19 +1251,25 @@ $('#importFile').addEventListener('change', async (event) => {
 });
 $('#changeSecretButton').addEventListener('click', async () => {
   const profile = profiles.find(item => item.id === activeProfileId);
-  const next = prompt('Enter your new secret:');
+  const next = prompt('Enter your new secret:')?.trim();
   if (!next || !profile) return;
   try {
     if (cloudEnabled && auth.currentUser) {
       await auth.currentUser.updateEmail(authEmail(profile.name, next));
       await auth.currentUser.updatePassword(authPassword(profile.name, next));
+    } else {
+      profile.secret = next;
     }
     profile.secretHash = secretHash(next);
     save();
     $('#settingsNote').textContent = 'Secret updated. Log in with it next time.';
   } catch (error) {
     console.warn('Secret change failed.', error);
-    $('#settingsNote').textContent = error.code === 'auth/requires-recent-login' ? 'Log out and back in first, then try again.' : 'Could not change the secret.';
+    const messages = {
+      'auth/requires-recent-login': 'Log out and back in first, then try again.',
+      'auth/operation-not-allowed': 'Email updates are restricted in Firebase Auth settings.'
+    };
+    $('#settingsNote').textContent = messages[error.code] || 'Could not change the secret.';
   }
 });
 $('#deleteAccountButton').addEventListener('click', async () => {
@@ -1077,6 +1282,7 @@ $('#deleteAccountButton').addEventListener('click', async () => {
     }
     profiles = profiles.filter(item => item.id !== activeProfileId);
     tasks = []; chapterState = {};
+    localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
     localStorage.removeItem('pulseAuthId');
     $('#settingsDialog').close();
     showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register');
