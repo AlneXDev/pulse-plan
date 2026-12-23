@@ -474,7 +474,7 @@ function renderSubjects() {
 function renderProgress() {
   const goal = Math.round(completedChapters().length / chapters.length * 100);
   $('#goalPercent').textContent = `${goal}%`;
-  $('.goal-ring').style.background = `conic-gradient(#252624 ${goal}%, #deded9 ${goal}%)`;
+  $('.goal-ring').style.background = `conic-gradient(var(--ring-fill) ${goal}%, var(--ring-track) ${goal}%)`;
   $('#progressSubjects').innerHTML = ['Biology', 'Chemistry', 'Physics'].map(subject => { const percent = subjectPercent(subject); return `<div class="progress-line"><span>${subject}</span><div class="subject-bar"><i style="width:${percent}%"></i></div><strong>${percent}%</strong></div>`; }).join('');
   const dates = Array.from({ length: 7 }, (_, index) => { const date = new Date(today); date.setDate(today.getDate() - (6 - index)); return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10); });
   const studyHours = dates.map(date => tasks.filter(task => task.done && task.date === date).reduce((sum, task) => sum + (Number(task.duration) || 0), 0) / 60);
@@ -1109,12 +1109,148 @@ function applyTheme() {
   const button = $('#themeButton');
   button.textContent = themeMode === 'auto' ? '◐' : themeMode === 'light' ? '☼' : '☾';
   button.title = `Theme: ${themeMode}${themeMode === 'auto' ? ' (dark 5pm–5am)' : ''}`;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.setAttribute('content', dark ? '#111210' : '#eeeeec');
 }
 $('#themeButton').addEventListener('click', () => {
   themeMode = themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto';
   localStorage.setItem('pulseThemeMode', themeMode);
   applyTheme();
 });
+
+const calmAudioModes = {
+  off: { label: 'Off', base: 0, beat: 0, cutoff: 0 },
+  '432': { label: '432 Hz · calm alpha', base: 432, beat: 8, cutoff: 580 },
+  '528': { label: '528 Hz · focus alpha', base: 528, beat: 10, cutoff: 660 }
+};
+let calmMode = 'off';
+let calmCtx = null;
+let calmMaster = null;
+let calmNodes = [];
+let calmStopTimer = null;
+function stopCalmAudio() {
+  if (!calmCtx || !calmMaster) { calmNodes = []; return; }
+  const ctx = calmCtx;
+  const master = calmMaster;
+  const nodes = calmNodes.slice();
+  calmNodes = [];
+  const now = ctx.currentTime;
+  master.gain.cancelScheduledValues(now);
+  master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
+  master.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+  clearTimeout(calmStopTimer);
+  calmStopTimer = setTimeout(() => {
+    nodes.forEach(node => { try { if (typeof node.stop === 'function') node.stop(); node.disconnect(); } catch (e) {} });
+    try { master.disconnect(); } catch (e) {}
+    if (calmCtx === ctx) calmMaster = null;
+  }, 950);
+}
+function startCalmAudio(mode) {
+  const preset = calmAudioModes[mode];
+  if (!preset || !preset.base) { stopCalmAudio(); return; }
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  if (!calmCtx) calmCtx = new AudioCtx();
+  if (calmCtx.state === 'suspended') calmCtx.resume().catch(() => {});
+  clearTimeout(calmStopTimer);
+  if (calmMaster) {
+    const oldMaster = calmMaster;
+    const oldNodes = calmNodes.slice();
+    const t = calmCtx.currentTime;
+    oldMaster.gain.cancelScheduledValues(t);
+    oldMaster.gain.setValueAtTime(Math.max(0.0001, oldMaster.gain.value), t);
+    oldMaster.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    setTimeout(() => {
+      oldNodes.forEach(node => { try { if (typeof node.stop === 'function') node.stop(); node.disconnect(); } catch (e) {} });
+      try { oldMaster.disconnect(); } catch (e) {}
+    }, 520);
+  }
+  const now = calmCtx.currentTime;
+  const filter = calmCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(preset.cutoff, now);
+  filter.Q.setValueAtTime(0.7, now);
+
+  const breathGain = calmCtx.createGain();
+  breathGain.gain.setValueAtTime(0.82, now);
+  const lfo = calmCtx.createOscillator();
+  const lfoDepth = calmCtx.createGain();
+  lfo.type = 'sine';
+  lfo.frequency.setValueAtTime(0.1, now); // ~10s calm breathing cycle
+  lfoDepth.gain.setValueAtTime(0.16, now);
+  lfo.connect(lfoDepth);
+  lfoDepth.connect(breathGain.gain);
+
+  const master = calmCtx.createGain();
+  master.gain.setValueAtTime(0.0001, now);
+  master.gain.exponentialRampToValueAtTime(0.045, now + 1.6);
+
+  const leftOsc = calmCtx.createOscillator();
+  const rightOsc = calmCtx.createOscillator();
+  const subOsc = calmCtx.createOscillator();
+  const fifthOsc = calmCtx.createOscillator();
+  leftOsc.type = 'sine';
+  rightOsc.type = 'sine';
+  subOsc.type = 'sine';
+  fifthOsc.type = 'sine';
+  leftOsc.frequency.setValueAtTime(preset.base - preset.beat / 2, now);
+  rightOsc.frequency.setValueAtTime(preset.base + preset.beat / 2, now);
+  subOsc.frequency.setValueAtTime(preset.base / 2, now);
+  fifthOsc.frequency.setValueAtTime(preset.base * 1.5, now);
+
+  const subGain = calmCtx.createGain();
+  subGain.gain.setValueAtTime(0.32, now);
+  const fifthGain = calmCtx.createGain();
+  fifthGain.gain.setValueAtTime(0.12, now);
+
+  const created = [filter, breathGain, lfo, lfoDepth, master, leftOsc, rightOsc, subOsc, fifthOsc, subGain, fifthGain];
+  if (typeof calmCtx.createStereoPanner === 'function') {
+    const leftPan = calmCtx.createStereoPanner();
+    const rightPan = calmCtx.createStereoPanner();
+    leftPan.pan.setValueAtTime(-0.65, now);
+    rightPan.pan.setValueAtTime(0.65, now);
+    leftOsc.connect(leftPan); leftPan.connect(filter);
+    rightOsc.connect(rightPan); rightPan.connect(filter);
+    created.push(leftPan, rightPan);
+  } else {
+    leftOsc.connect(filter);
+    rightOsc.connect(filter);
+  }
+  subOsc.connect(subGain); subGain.connect(filter);
+  fifthOsc.connect(fifthGain); fifthGain.connect(filter);
+  filter.connect(breathGain);
+  breathGain.connect(master);
+  master.connect(calmCtx.destination);
+
+  leftOsc.start(now);
+  rightOsc.start(now);
+  subOsc.start(now);
+  fifthOsc.start(now);
+  lfo.start(now);
+  calmMaster = master;
+  calmNodes = created;
+}
+function updateSoundButton() {
+  const button = $('#soundButton');
+  if (!button) return;
+  const playing = calmMode !== 'off';
+  const preset = calmAudioModes[calmMode];
+  button.classList.toggle('is-playing', playing);
+  button.setAttribute('aria-pressed', String(playing));
+  button.title = playing
+    ? `Calm audio: ${preset.label} (click to switch / turn off)`
+    : 'Calm audio: Off (click for 432 Hz / 528 Hz)';
+}
+const soundBtn = $('#soundButton');
+if (soundBtn) {
+  soundBtn.addEventListener('click', () => {
+    calmMode = calmMode === 'off' ? '432' : calmMode === '432' ? '528' : 'off';
+    if (calmMode === 'off') stopCalmAudio();
+    else startCalmAudio(calmMode);
+    updateSoundButton();
+  });
+  updateSoundButton();
+}
 function applySidebar() {
   document.body.classList.toggle('sidebar-collapsed', sidebarCollapsed);
   const button = $('#sidebarToggle');
