@@ -1,7 +1,7 @@
 const defaultExamDate = '2027-05-02';
 const defaultSyllabusTargetDate = '2027-02-01';
 const syllabusVersion = 'chapters-v2';
-const scheduleVersion = 6;
+const scheduleVersion = 7;
 const chapters = [
   { id: 'phy-01', subject: 'Physics', class: 'Class 11', title: 'Units and Measurements', topics: ['Units, dimensions and dimensional analysis', 'Significant figures and errors', 'Measurements and instruments'] },
   { id: 'phy-02', subject: 'Physics', class: 'Class 11', title: 'Motion in a Straight Line', topics: ['Position, path length and displacement', 'Velocity, acceleration and graphs', 'Equations of uniformly accelerated motion'] },
@@ -545,24 +545,92 @@ function chapterTopicIndexes(chapter) { const state = stateFor(chapter.id); if (
 function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapacityHours(), seen = new Set(), carrying = false) {
   const route = [];
   let budgetLeft = budget;
-  for (const chapter of list) {
-    if (seen.has(chapter.id)) continue;
+  const remainingPool = list.filter(chapter => !seen.has(chapter.id));
+  const handledIds = new Set();
+  const order = ['Physics', 'Chemistry', 'Biology'];
+  const focus = planSettings.focus && planSettings.focus !== 'balanced' ? planSettings.focus : null;
+  let lastSubject = null;
+  let lastNonFocusSubject = null;
+
+  while (budgetLeft > 0.01) {
+    const candidates = remainingPool.filter(chapter => !handledIds.has(chapter.id));
+    if (!candidates.length) break;
+    let chapter;
+    if (!route.length) {
+      chapter = candidates[0];
+    } else {
+      let pref;
+      if (focus) {
+        const others = order.filter(subject => subject !== focus);
+        const firstOther = lastNonFocusSubject
+          ? others[(others.indexOf(lastNonFocusSubject) + 1) % others.length]
+          : others[0];
+        const secondOther = others.find(subject => subject !== firstOther);
+        pref = lastSubject === focus ? [firstOther, secondOther, focus] : [focus, firstOther, secondOther];
+      } else {
+        const nextIdx = (order.indexOf(lastSubject) + 1) % order.length;
+        pref = [order[nextIdx], order[(nextIdx + 1) % 3], order[(nextIdx + 2) % 3]];
+      }
+      chapter = candidates.slice().sort((a, b) =>
+        pref.indexOf(a.subject) - pref.indexOf(b.subject) ||
+        (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) ||
+        remainingPool.indexOf(a) - remainingPool.indexOf(b)
+      )[0];
+    }
+    if (!chapter) break;
+    handledIds.add(chapter.id);
+
     const state = stateFor(chapter.id);
     const indexes = chapterTopicIndexes(chapter);
     const topicHours = chapter.hours / Math.max(1, chapter.topics.length);
+
     if (indexes.length) {
-      const allocation = Math.max(topicHours, budgetLeft);
-      const count = Math.min(indexes.length, Math.max(1, Math.floor(allocation / topicHours)));
-      indexes.slice(0, count).forEach(topicIndex => route.push({ chapter, kind: 'topic', topicIndex, title: `${chapter.title} — ${chapter.topics[topicIndex]}`, duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5), carrying }));
+      if (route.length && topicHours > budgetLeft + 0.5) break;
+      const count = Math.min(indexes.length, Math.max(1, Math.floor((budgetLeft + 0.25) / topicHours)));
+      indexes.slice(0, count).forEach(topicIndex => {
+        route.push({
+          chapter,
+          kind: 'topic',
+          topicIndex,
+          title: `${chapter.title} — ${chapter.topics[topicIndex]}`,
+          duration: Math.max(30, Math.round(topicHours * 60 / 5) * 5),
+          carrying
+        });
+      });
       budgetLeft -= count * topicHours;
-      break;
+      lastSubject = chapter.subject;
+      if (focus && chapter.subject !== focus) lastNonFocusSubject = chapter.subject;
+
+      if (count === indexes.length && !state.pyqs) {
+        if (budgetLeft >= -0.1) {
+          route.push({
+            chapter,
+            kind: 'pyq',
+            title: `PYQs — ${chapter.title}`,
+            duration: 45,
+            carrying
+          });
+          budgetLeft -= 0.75;
+        } else {
+          break;
+        }
+      } else if (count < indexes.length) {
+        break;
+      }
+    } else if (!state.pyqs) {
+      if (route.length && budgetLeft < 0.25) break;
+      route.push({
+        chapter,
+        kind: 'pyq',
+        title: `PYQs — ${chapter.title}`,
+        duration: 45,
+        carrying
+      });
+      budgetLeft -= 0.75;
+      lastSubject = chapter.subject;
+      if (focus && chapter.subject !== focus) lastNonFocusSubject = chapter.subject;
     }
-    if (!state.pyqs) {
-      route.push({ chapter, kind: 'pyq', title: `PYQs — ${chapter.title}`, duration: 45, carrying });
-      budgetLeft -= .75;
-      if (budgetLeft <= 0) break;
-      continue;
-    }
+    if (budgetLeft <= 0.25) break;
   }
   return route;
 }
@@ -801,19 +869,29 @@ function ensureAutomaticSchedule(forceFreshRoute = false) {
   let changed = false;
   let replacedStaleFresh = false;
   tasks.forEach(task => {
-    if (task.system && !task.taskKind) { task.archived = true; changed = true; }
-    if (task.system && task.date === isoToday && !task.carried && task.sv !== scheduleVersion && !task.done) { task.archived = true; changed = true; replacedStaleFresh = true; }
-    if (task.system && task.taskKind === 'pyq' && task.chapterId) {
-      const chapter = chapters.find(item => item.id === task.chapterId);
-      if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
-        task.archived = true;
-        changed = true;
-        const state = stateFor(chapter.id);
-        if (state.pyqs) chapterState[chapter.id] = { ...state, pyqs: false, complete: false, completedAt: null };
-      }
-    }
-    if (task.system && task.chapterId && stateFor(task.chapterId).complete && !task.done) { task.done = true; changed = true; }
     if (!task.done && task.date < isoToday) { task.originalDate = task.originalDate || task.date; task.date = isoToday; task.carried = true; changed = true; }
+    if (task.system && !task.taskKind && !task.done) { task.archived = true; changed = true; }
+    if (task.system && task.date === isoToday && !task.carried && task.sv !== scheduleVersion && !task.done) { task.archived = true; changed = true; replacedStaleFresh = true; }
+    if (task.system && task.chapterId && stateFor(task.chapterId).complete && !task.done) { task.done = true; changed = true; }
+  });
+  tasks.forEach(task => {
+    if (task.archived || task.done || !task.system || task.taskKind !== 'pyq' || !task.chapterId) return;
+    const chapter = chapters.find(item => item.id === task.chapterId);
+    if (!chapter || stateFor(chapter.id).complete) return;
+    const remainingTopicIdxs = chapterTopicIndexes(chapter);
+    if (!remainingTopicIdxs.length) return;
+    const scheduledTopics = new Set(
+      tasks
+        .filter(item => !item.archived && item.system && item.date === task.date && item.chapterId === chapter.id && item.taskKind === 'topic')
+        .map(item => Number(item.topicIndex))
+    );
+    const allRemainingScheduled = remainingTopicIdxs.every(idx => scheduledTopics.has(Number(idx)));
+    if (!allRemainingScheduled) {
+      task.archived = true;
+      changed = true;
+      const state = stateFor(chapter.id);
+      if (state.pyqs) chapterState[chapter.id] = { ...state, pyqs: false, complete: false, completedAt: null };
+    }
   });
   tasks = tasks.filter(task => !task.archived);
   const todaySystems = tasks.filter(task => task.system && task.date === isoToday);
