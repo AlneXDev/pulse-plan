@@ -4,6 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#111210" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pulse Plan" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon-maskable.svg" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cstyle%3Epath%7Bstroke:%23111211%7D@media(prefers-color-scheme:dark)%7Bpath%7Bstroke:%23f2f2ef%7D%7D%3C/style%3E%3Cpath d='M3 17h6.5l3.2-7.5 4.8 13 3.4-5.5H29'/%3E%3C/svg%3E" />
   <title>Pulse Plan — NEET Study Planner</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -64,7 +69,27 @@
       <header class="topbar">
         <div class="mobile-brand"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17h7l3.3-8 4.9 14 3.6-6H30"/></svg></div><strong>pulse</strong></div>
         <div class="date-label" id="todayLabel"></div>
-        <div class="topbar-actions"><span class="sync-status" id="syncStatus">Local only</span><button class="icon-button sound-button" aria-label="Toggle calming ambient frequency" aria-pressed="false" title="Calm audio: Off (432 Hz / 528 Hz)" id="soundButton"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.2-5 3.6 10 2.6-5H21"/></svg></button><button class="icon-button" aria-label="Change theme mode" title="Theme: auto" id="themeButton">◐</button><div class="user-switcher"><span class="current-user" id="currentUserName">You</span><button class="logout-button" id="logoutButton">Log out</button></div></div>
+        <div class="topbar-actions">
+          <span class="sync-status" id="syncStatus">Local only</span>
+          <button class="cmd-trigger" id="commandButton" type="button" aria-label="Open command palette (Ctrl+K)" title="Quick jump & actions (Ctrl+K)"><span>Search</span><kbd>Ctrl K</kbd></button>
+          <div class="sound-wrap">
+            <button class="icon-button sound-button" aria-label="Toggle calming ambient music" aria-pressed="false" title="Calm music: Off (click for 432 Hz / 528 Hz, right-click for mixer)" id="soundButton"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.2-5 3.6 10 2.6-5H21"/></svg></button>
+            <button class="icon-button sound-caret" id="soundMenuButton" type="button" aria-label="Open focus audio mixer" aria-expanded="false" aria-controls="soundPopover" title="Focus audio mixer">⋯</button>
+            <div class="sound-popover" id="soundPopover" hidden>
+              <div class="sound-pop-head"><span class="eyebrow">FOCUS AUDIO</span><button type="button" class="close-button sound-pop-close" id="closeSoundPopover" aria-label="Close audio mixer">×</button></div>
+              <div class="sound-mode-grid" role="group" aria-label="Ambient tuning">
+                <button type="button" class="sound-mode-chip" data-sound-mode="off">Off</button>
+                <button type="button" class="sound-mode-chip" data-sound-mode="432">432 Hz</button>
+                <button type="button" class="sound-mode-chip" data-sound-mode="528">528 Hz</button>
+              </div>
+              <label class="sound-slider-row"><span>Volume <output id="soundVolumeLabel">70%</output></span><input id="soundVolume" type="range" min="0" max="100" step="1" value="70" /></label>
+              <label class="sound-toggle-row"><input id="soundNoiseToggle" type="checkbox" /><span>Soft rain / brown noise layer</span></label>
+              <label class="sound-toggle-row"><input id="soundSyncTimer" type="checkbox" /><span>Auto-play with focus timer</span></label>
+            </div>
+          </div>
+          <button class="icon-button" aria-label="Change theme mode" title="Theme: auto" id="themeButton">◐</button>
+          <div class="user-switcher"><span class="current-user" id="currentUserName">You</span><button class="logout-button" id="logoutButton">Log out</button></div>
+        </div>
       </header>
       <div class="pace-banner pace-neutral" id="paceBanner"><span class="pace-signal">PACE</span><strong id="paceBannerText">SET A MONTHLY TARGET TO START THE PACE CHECK</strong><small id="paceBannerCopy">Your pace warning will appear here once you set a real goal.</small><span class="pace-banner-value" id="paceBannerValue">—</span></div>
       <section class="today-target-panel" id="todayTargetPanel"><div class="today-target-copy"><p class="eyebrow">TODAY’S TARGET</p><h2 id="todayTargetHeadline">Calculating your required work.</h2><p id="todayTargetCopy">Your automatic route will appear here.</p><div class="target-progress-wrap"><div class="target-progress-label"><span id="targetProgressText">0 of 0 blocks complete</span><button class="target-plan-link" data-view="plan">Open today’s plan <span>→</span></button></div><div class="target-progress" role="progressbar" aria-label="Today's required work completed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="targetProgressBar"></i></div></div></div><div class="today-target-stats"><div><strong id="todayTargetChapters">—</strong><span>chapters</span></div><div><strong id="todayTargetTopics">—</strong><span>subtopics</span></div><div><strong id="todayTargetPyqs">—</strong><span>PYQ blocks</span></div><div><strong id="todayTargetHours">—</strong><span>focused time</span></div></div></section>
@@ -109,9 +134,12 @@
       </section>
 
       <section class="view" id="progressView">
-        <div class="page-heading"><div><p class="eyebrow">PROGRESS</p><h1>Proof of your effort.</h1><p class="muted">Every chapter you finish makes the next one lighter.</p></div></div>
+        <div class="page-heading"><div><p class="eyebrow">PROGRESS</p><h1>Proof of your effort.</h1><p class="muted">Every chapter you finish makes the next one lighter.</p></div><button class="primary-button" id="addMockButton" type="button">＋ Log mock test</button></div>
         <div class="progress-layout"><section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">LAST 7 DAYS</p><h2>Study consistency</h2></div><span class="pill green-pill">This week</span></div><div class="bar-chart" id="barChart"></div><div class="chart-labels"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div></section><section class="panel goal-panel"><p class="eyebrow">EXAM TARGET</p><h2>NEET 2027</h2><p class="muted">A steady plan beats a perfect plan.</p><div class="goal-ring"><span id="goalPercent">0%</span><small>syllabus<br/>covered</small></div><button class="secondary-button full-width" id="setDateButton">Set exam date</button></section></div>
+        <section class="panel heatmap-panel"><div class="panel-heading"><div><p class="eyebrow">12-WEEK CONSISTENCY</p><h2>Study heatmap</h2></div><span class="pill" id="heatmapSummary">0 active days</span></div><div class="heatmap-scroll"><div class="heatmap-grid" id="studyHeatmap" role="img" aria-label="Study activity over the last 12 weeks"></div></div><div class="heatmap-legend"><span>Less</span><i class="hm-0"></i><i class="hm-1"></i><i class="hm-2"></i><i class="hm-3"></i><i class="hm-4"></i><span>More</span></div></section>
         <section class="panel milestones-panel"><div class="panel-heading"><div><p class="eyebrow">MILESTONES</p><h2>Subject coverage</h2></div></div><div id="progressSubjects" class="progress-subjects"></div></section>
+        <section class="panel readiness-panel"><div class="panel-heading"><div><p class="eyebrow">REVISION READINESS</p><h2>Confidence breakdown</h2></div><span class="pill" id="readinessBadge">Post-Feb 1 queue</span></div><div class="readiness-stats" id="readinessStats"></div></section>
+        <section class="panel mock-panel"><div class="panel-heading"><div><p class="eyebrow">MOCK TESTS · OUT OF 720</p><h2>Score trajectory</h2></div><button class="text-button" id="addMockButtonInline" type="button">Log score <span>＋</span></button></div><div class="mock-summary" id="mockSummary"></div><div class="mock-chart-wrap" id="mockChartWrap"></div><div class="mock-list" id="mockList"></div></section>
       </section>
 
       <section class="view" id="syllabusView">
@@ -121,7 +149,7 @@
           <div class="exam-facts"><div><strong>200</strong><span>questions · answer 180</span></div><div><strong>720</strong><span>marks</span></div><div><strong>3h 20m</strong><span>duration</span></div><div><strong>+4 / −1</strong><span>marking</span></div></div>
         </section>
         <div class="syllabus-layout">
-          <section class="panel checklist-panel"><div class="panel-heading"><div><p class="eyebrow">CHAPTER CHECKLIST</p><h2>Current syllabus map</h2></div><strong class="checklist-count" id="syllabusProgressText">0 / 80 complete</strong></div><div class="syllabus-filters"><button class="syllabus-filter active" data-syllabus-filter="all">All 80</button><button class="syllabus-filter" data-syllabus-filter="Physics">Physics 28</button><button class="syllabus-filter" data-syllabus-filter="Chemistry">Chemistry 20</button><button class="syllabus-filter" data-syllabus-filter="Biology">Biology 32</button></div><div id="syllabusChecklist" class="syllabus-list"></div></section>
+          <section class="panel checklist-panel"><div class="panel-heading"><div><p class="eyebrow">CHAPTER CHECKLIST</p><h2>Current syllabus map</h2></div><strong class="checklist-count" id="syllabusProgressText">0 / 80 complete</strong></div><div class="syllabus-toolbar"><input id="syllabusSearch" type="search" placeholder="Search chapter or topic…" aria-label="Search syllabus chapters or topics" /><div class="syllabus-status-filters" role="group" aria-label="Filter chapters by status"><button type="button" class="syllabus-chip active" data-syllabus-status="all">All</button><button type="button" class="syllabus-chip" data-syllabus-status="remaining">Left</button><button type="button" class="syllabus-chip" data-syllabus-status="started">In progress</button><button type="button" class="syllabus-chip" data-syllabus-status="complete">Done</button><button type="button" class="syllabus-chip" data-syllabus-status="weak">Weak / Review</button></div></div><div class="syllabus-filters"><button class="syllabus-filter active" data-syllabus-filter="all">All 80</button><button class="syllabus-filter" data-syllabus-filter="Physics">Physics 28</button><button class="syllabus-filter" data-syllabus-filter="Chemistry">Chemistry 20</button><button class="syllabus-filter" data-syllabus-filter="Biology">Biology 32</button><select id="syllabusClassFilter" class="syllabus-class-select" aria-label="Filter by class"><option value="all">Class 11 &amp; 12</option><option value="11">Class 11</option><option value="12">Class 12</option></select></div><div id="syllabusChecklist" class="syllabus-list"></div></section>
           <div class="syllabus-side">
             <section class="panel estimate-panel"><p class="eyebrow">SYLLABUS FINISH TARGET</p><h2 id="estimateHeadline">—</h2><p class="muted" id="estimateCopy">The finish target is calculated from your remaining syllabus and rest days.</p><div class="estimate-stats"><div><strong id="remainingChapters">80</strong><span>chapters left</span></div><div><strong id="remainingHours">—</strong><span>rough hours left</span></div><div><strong id="examDaysLeft">—</strong><span id="syllabusTargetDaysLabel">days to 1 Feb</span></div></div><small class="estimate-note" id="estimateNote">Daily load adjusts automatically to finish your remaining syllabus by your target date.</small></section>
             <section class="panel daily-panel"><div class="panel-heading"><div><p class="eyebrow">TODAY’S AUTOMATIC ROUTE</p><h2>Locked chapter tasks</h2></div><span class="pill">Auto</span></div><div id="dailyPlan" class="daily-plan"></div><button class="secondary-button full-width" id="addDailyPlanButton">Refresh automatic route</button></section>
@@ -136,7 +164,7 @@
 
       <section class="view" id="notesView">
         <div class="page-heading"><div><p class="eyebrow">SHARED NOTEBOOK</p><h1>Write it down.</h1><p class="muted">Paste from anywhere — bold, lists, alignment and headings are kept. Notes are shared with every aspirant.</p></div><button class="primary-button" id="newNoteButton">＋ New note</button></div>
-        <section class="panel notes-list-panel"><div class="panel-heading"><div><p class="eyebrow">SHARED NOTES</p><h2>Everyone’s notes</h2></div><span class="pill" id="notesMode">Shared</span></div><div id="notesList" class="notes-list"></div></section>
+        <section class="panel notes-list-panel"><div class="panel-heading"><div><p class="eyebrow">SHARED NOTES</p><h2>Everyone’s notes</h2></div><span class="pill" id="notesMode">Shared</span></div><div class="notes-toolbar"><input id="notesSearch" type="search" placeholder="Search notes by title, author, or text…" aria-label="Search shared notes" /></div><div id="notesList" class="notes-list"></div></section>
       </section>
     </main>
   </div>
@@ -160,7 +188,7 @@
         <button type="button" data-command="removeFormat" title="Clear formatting">×</button>
       </div>
       <div class="note-editor" id="noteEditor" contenteditable="true" data-placeholder="Start writing, or paste from ChatGPT / Gemini..."></div>
-      <div class="note-actions"><button class="primary-button" id="saveNoteButton">Save note</button><button class="secondary-button" id="deleteNoteButton">Delete note</button><button class="text-button" id="closeNoteButton">Close</button><span class="note-status" id="noteStatus"></span></div>
+      <div class="note-actions"><button class="primary-button" id="saveNoteButton">Save note</button><button class="secondary-button" id="copyNoteButton" type="button">Copy text</button><button class="secondary-button" id="deleteNoteButton">Delete note</button><button class="text-button" id="closeNoteButton">Close</button><span class="note-word-count" id="noteWordCount">0 words</span><span class="note-status" id="noteStatus"></span></div>
     </div>
   </dialog>
   <dialog id="taskDialog"><form method="dialog" id="taskForm"><div class="dialog-heading"><div><p class="eyebrow">NEW TASK</p><h2>Plan a study session</h2></div><button type="button" class="close-button" id="closeDialog">×</button></div><label>What will you study?<input id="taskTitle" required placeholder="e.g. Revise human physiology" /></label><div class="form-grid"><label>Subject<select id="taskSubject"><option>Biology</option><option>Chemistry</option><option>Physics</option></select></label><label>Duration<select id="taskDuration"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></label></div><label>Date<input id="taskDate" type="date" required /></label><button class="primary-button full-width" type="submit">Add to my plan</button></form></dialog>
@@ -193,6 +221,34 @@
     </div>
     <div class="settings-dialog-foot"><p class="settings-note" id="settingsNote">Settings and data are saved with this aspirant.</p><button class="primary-button" id="saveSettingsButton" type="button">Save changes <span>→</span></button></div>
   </dialog>
+  <nav class="mobile-nav" id="mobileNav" aria-label="Mobile navigation">
+    <button type="button" class="mobile-nav-item active" data-view="dashboard" aria-label="Dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+    <button type="button" class="mobile-nav-item" data-view="plan" aria-label="My plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span>Plan</span></button>
+    <button type="button" class="mobile-nav-item" data-view="syllabus" aria-label="Syllabus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Syllabus</span></button>
+    <button type="button" class="mobile-nav-item" data-view="progress" aria-label="Progress"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M7 15v-4M12 15V7M17 15v-2"/></svg><span>Stats</span></button>
+    <button type="button" class="mobile-nav-item" data-view="notes" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Notes</span></button>
+    <button type="button" class="mobile-nav-item" id="mobileSettingsButton" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2 3.5-.2-.1a1.6 1.6 0 0 0-1.9.3l-.1.1h-4l-.1-.1a1.6 1.6 0 0 0-1.9-.3l-.2.1-2-3.5.1-.1a1.6 1.6 0 0 0 .3-1.8l-.1-.2V9.2l.1-.2a1.6 1.6 0 0 0-.3-1.8L4.2 7l2-3.5.2.1a1.6 1.6 0 0 0 1.9-.3L8.4 3h4l.1.1a1.6 1.6 0 0 0 1.9.3l.2-.1 2 3.5-.1.1a1.6 1.6 0 0 0-.3 1.8l.1.2v5.6z"/></svg><span>More</span></button>
+  </nav>
+  <dialog id="mockDialog" class="mock-dialog">
+    <form method="dialog" id="mockForm">
+      <div class="dialog-heading"><div><p class="eyebrow">MOCK TEST · NEET 720</p><h2>Log your score</h2></div><button type="button" class="close-button" id="closeMockDialog" aria-label="Close">×</button></div>
+      <label>Test name<input id="mockName" required placeholder="e.g. Full Test 04 / Aakash FTS" /></label>
+      <label>Date<input id="mockDate" type="date" required /></label>
+      <div class="mock-score-inputs">
+        <label>Physics / 180<input id="mockPhysics" type="number" min="-45" max="180" step="1" required placeholder="0" /></label>
+        <label>Chemistry / 180<input id="mockChemistry" type="number" min="-45" max="180" step="1" required placeholder="0" /></label>
+        <label>Biology / 360<input id="mockBiology" type="number" min="-90" max="360" step="1" required placeholder="0" /></label>
+      </div>
+      <div class="mock-total-preview"><span>Projected total</span><strong id="mockTotalPreview">0 / 720</strong></div>
+      <button class="primary-button full-width" type="submit">Save mock score</button>
+    </form>
+  </dialog>
+  <dialog id="commandDialog" class="command-dialog" aria-label="Command palette">
+    <div class="command-head"><input id="commandInput" type="search" placeholder="Jump to a view, chapter, or action…" autocomplete="off" /><button type="button" class="command-esc" id="closeCommandDialog">ESC</button></div>
+    <div class="command-list" id="commandList" role="listbox"></div>
+    <div class="command-foot"><span>↑↓ Navigate</span><span>Enter Select</span><span>Keys 1–6 Switch view</span><span>Ctrl K Toggle</span></div>
+  </dialog>
+  <div class="toast-stack" id="toastStack" role="status" aria-live="polite"></div>
   <script>
     (function () {
       var remembered = localStorage.getItem('pulseAuthId');

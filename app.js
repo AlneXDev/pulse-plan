@@ -114,6 +114,7 @@ let profiles = Array.isArray(storedProfiles) && storedProfiles.length ? storedPr
 let activeProfileId = localStorage.getItem('pulseActiveProfile') || profiles[0].id;
 let tasks = [];
 let chapterState = {};
+let mockTests = [];
 let scheduleStartedAt = isoToday;
 let examDate = localStorage.getItem('pulseExamDate') || defaultExamDate;
 let hasCustomExamDate = Boolean(localStorage.getItem('pulseExamDate'));
@@ -148,6 +149,10 @@ let timerRunning = false;
 let timerInterval = null;
 let currentFilter = 'all';
 let currentSyllabusFilter = 'all';
+let currentSyllabusStatus = 'all';
+let currentSyllabusClass = 'all';
+let currentSyllabusQuery = '';
+let currentNotesQuery = '';
 let authMode = hasRegisteredProfile() ? 'login' : 'register';
 let planSettings = settingsFor(null);
 const storedNotes = safeJsonParse('pulseNotes', null);
@@ -162,6 +167,7 @@ function loadProfile() {
   activeProfileId = profile.id;
   tasks = Array.isArray(profile.tasks) ? profile.tasks : [];
   chapterState = profile.chapterState || {};
+  mockTests = Array.isArray(profile.mockTests) ? profile.mockTests : [];
   scheduleStartedAt = profile.scheduleStartedAt || isoToday;
   planSettings = settingsFor(profile);
 }
@@ -170,6 +176,7 @@ function persistProfiles() {
   if (!profile) return;
   profile.tasks = tasks;
   profile.chapterState = chapterState;
+  profile.mockTests = mockTests;
   profile.scheduleStartedAt = scheduleStartedAt;
   profile.settings = planSettings;
   localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
@@ -217,7 +224,7 @@ function setSyncStatus(status, label) {
 function hasRegisteredProfile() { return profiles.some(profile => profile.secret || profile.secretHash); }
 function secretHash(value) { const text = String(value); let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return (hash >>> 0).toString(36); }
 function profileDocId(name, secret) { return `aspirant_${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${secretHash(secret)}`; }
-function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, scheduleStartedAt: doc.scheduleStartedAt || isoToday, routeReplanAt: Number(doc.routeReplanAt) || 0 }; }
+function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, mockTests: Array.isArray(doc.mockTests) ? doc.mockTests : [], scheduleStartedAt: doc.scheduleStartedAt || isoToday, routeReplanAt: Number(doc.routeReplanAt) || 0 }; }
 function upsertProfile(profile) { const index = profiles.findIndex(item => item.id === profile.id); if (index >= 0) profiles[index] = { ...profiles[index], ...profile }; else profiles.push(profile); }
 function systemTaskSignature(task) { return `${task.date}|${task.chapterId || ''}|${task.taskKind || ''}|${task.topicIndex ?? ''}`; }
 function mergeProfiles(local, remote) {
@@ -242,9 +249,17 @@ function mergeProfiles(local, remote) {
     const previous = mergedState[id] || {};
     const topics = { ...(previous.topics || {}) };
     Object.entries(state.topics || {}).forEach(([index, done]) => { topics[index] = Boolean(topics[index] || done); });
-    mergedState[id] = { complete: Boolean(state.complete || previous.complete), completedAt: state.completedAt || previous.completedAt || null, topics, pyqs: Boolean(state.pyqs || previous.pyqs) };
+    const confidence = state.confidence || previous.confidence || '';
+    mergedState[id] = { complete: Boolean(state.complete || previous.complete), completedAt: state.completedAt || previous.completedAt || null, topics, pyqs: Boolean(state.pyqs || previous.pyqs), ...(confidence ? { confidence } : {}) };
   });
-  return { tasks: mergedTasks, chapterState: mergedState };
+  const mergedMocks = [...(local.mockTests || [])];
+  const knownMocks = new Set(mergedMocks.map(mock => String(mock.id)));
+  (remote.mockTests || []).forEach(mock => {
+    if (!mock || knownMocks.has(String(mock.id))) return;
+    knownMocks.add(String(mock.id));
+    mergedMocks.push(mock);
+  });
+  return { tasks: mergedTasks, chapterState: mergedState, mockTests: mergedMocks };
 }
 async function flushCloudSave(id) {
   if (!cloudEnabled || !navigator.onLine) { setSyncStatus('offline'); return; }
@@ -263,6 +278,7 @@ async function flushCloudSave(id) {
         secretHash: profile.secretHash,
         tasks: profile.tasks || [],
         chapterState: profile.chapterState || {},
+        mockTests: profile.mockTests || [],
         settings: profile.settings || planSettings,
         scheduleStartedAt: profile.scheduleStartedAt || isoToday,
         routeReplanAt: Number(profile.routeReplanAt) || 0,
@@ -274,8 +290,10 @@ async function flushCloudSave(id) {
         payload = { ...payload, ...resolved };
         profile.tasks = resolved.tasks;
         profile.chapterState = resolved.chapterState;
+        profile.mockTests = resolved.mockTests;
         tasks = resolved.tasks;
         chapterState = resolved.chapterState;
+        mockTests = resolved.mockTests;
         merged = true;
       }
       transaction.set(ref, payload, { merge: true });
@@ -303,6 +321,7 @@ async function refreshCloudProfiles() {
       if (current) {
         current.tasks = tasks;
         current.chapterState = chapterState;
+        current.mockTests = mockTests;
         current.settings = planSettings;
         current.routeReplanAt = Math.max(Number(current.routeReplanAt) || 0, Number(active.routeReplanAt) || 0);
         current.rev = active.rev;
@@ -495,22 +514,157 @@ function renderProgress() {
   const maxHours = Math.max(...studyHours, 1);
   $('#barChart').innerHTML = studyHours.map((hours, index) => `<i class="chart-bar ${index === 6 ? 'today' : ''}" style="height:${hours ? Math.max(5, hours / maxHours * 100) : 0}%" title="${hours.toFixed(1)} hours"></i>`).join('');
   $('.chart-labels').innerHTML = dates.map(date => `<span>${new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short' })}</span>`).join('');
+  renderHeatmap();
+  renderReadiness();
+  renderMockTracker();
+}
+function renderHeatmap() {
+  const grid = $('#studyHeatmap');
+  if (!grid) return;
+  const minutesByDate = {};
+  const blocksByDate = {};
+  tasks.filter(task => task.done).forEach(task => {
+    minutesByDate[task.date] = (minutesByDate[task.date] || 0) + (Number(task.duration) || 0);
+    blocksByDate[task.date] = (blocksByDate[task.date] || 0) + 1;
+  });
+  const totalDays = 84; // 12 weeks
+  const cells = [];
+  let activeDays = 0;
+  for (let offset = totalDays - 1; offset >= 0; offset--) {
+    const date = new Date(`${isoToday}T12:00:00`);
+    date.setDate(date.getDate() - offset);
+    const iso = toIsoDate(date);
+    const mins = minutesByDate[iso] || 0;
+    const blocks = blocksByDate[iso] || 0;
+    if (blocks > 0) activeDays++;
+    const level = mins >= 360 ? 4 : mins >= 180 ? 3 : mins >= 60 ? 2 : blocks > 0 ? 1 : 0;
+    const label = `${formatDate(iso)} · ${mins ? formatDuration(mins) : '0m'} · ${blocks} block${blocks === 1 ? '' : 's'}`;
+    cells.push(`<i class="hm-cell hm-${level}${offset === 0 ? ' hm-today' : ''}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></i>`);
+  }
+  grid.innerHTML = cells.join('');
+  const summary = $('#heatmapSummary');
+  if (summary) summary.textContent = `${activeDays} active day${activeDays === 1 ? '' : 's'}`;
+}
+function renderReadiness() {
+  const container = $('#readinessStats');
+  if (!container) return;
+  let weak = 0, review = 0, solid = 0, unrated = 0;
+  chapters.forEach(chapter => {
+    const conf = stateFor(chapter.id).confidence || '';
+    if (conf === 'weak') weak++;
+    else if (conf === 'review') review++;
+    else if (conf === 'solid') solid++;
+    else unrated++;
+  });
+  container.innerHTML = [
+    `<div class="readiness-card"><strong>${solid}</strong><span>Solid</span></div>`,
+    `<div class="readiness-card"><strong>${review}</strong><span>Needs review</span></div>`,
+    `<div class="readiness-card"><strong>${weak}</strong><span>Weak</span></div>`,
+    `<div class="readiness-card"><strong>${unrated}</strong><span>Unrated</span></div>`
+  ].join('');
+  const badge = $('#readinessBadge');
+  if (badge) badge.textContent = (weak + review) ? `${weak + review} queued for revision` : 'Rate chapters in Syllabus';
+}
+function mockTotal(mock) {
+  return (Number(mock.physics) || 0) + (Number(mock.chemistry) || 0) + (Number(mock.biology) || 0);
+}
+function renderMockTracker() {
+  const summaryEl = $('#mockSummary');
+  const chartEl = $('#mockChartWrap');
+  const listEl = $('#mockList');
+  if (!summaryEl || !chartEl || !listEl) return;
+  const sorted = mockTests.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || Number(a.createdAt || 0) - Number(b.createdAt || 0));
+  if (!sorted.length) {
+    summaryEl.innerHTML = '';
+    chartEl.innerHTML = '<div class="empty-state" style="padding:26px 12px;">Log your first mock test to see your NEET 720 score trajectory.</div>';
+    listEl.innerHTML = '';
+    return;
+  }
+  const totals = sorted.map(mockTotal);
+  const latest = totals[totals.length - 1];
+  const prev = totals.length > 1 ? totals[totals.length - 2] : null;
+  const delta = prev === null ? null : latest - prev;
+  const best = Math.max(...totals);
+  const avg = Math.round(totals.reduce((s, n) => s + n, 0) / totals.length);
+  summaryEl.innerHTML = [
+    `<div class="mock-stat"><strong>${latest}/720</strong><span>Latest${delta !== null ? ` (${delta >= 0 ? '+' : ''}${delta})` : ''}</span></div>`,
+    `<div class="mock-stat"><strong>${best}/720</strong><span>Best score</span></div>`,
+    `<div class="mock-stat"><strong>${avg}/720</strong><span>Average</span></div>`,
+    `<div class="mock-stat"><strong>${sorted.length}</strong><span>Tests logged</span></div>`
+  ].join('');
+  // Minimal inline SVG sparkline / line chart
+  const w = 640, h = 130, padX = 28, padY = 18;
+  const minY = Math.max(0, Math.min(...totals, 180) - 40);
+  const maxY = Math.min(720, Math.max(...totals, 600) + 40);
+  const spanY = Math.max(60, maxY - minY);
+  const pts = sorted.map((m, i) => {
+    const x = sorted.length === 1 ? w / 2 : padX + (i / (sorted.length - 1)) * (w - padX * 2);
+    const y = h - padY - ((totals[i] - minY) / spanY) * (h - padY * 2);
+    return { x, y, total: totals[i], name: m.name, date: m.date };
+  });
+  const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const gridLines = [0, 0.5, 1].map(t => {
+    const val = Math.round(minY + t * spanY);
+    const y = (h - padY - t * (h - padY * 2)).toFixed(1);
+    return `<line x1="${padX}" y1="${y}" x2="${w - padX}" y2="${y}" stroke="var(--line)" stroke-dasharray="3 3" /><text x="2" y="${Number(y) + 3}" fill="var(--muted)" font-size="9" font-family="Space Mono, monospace">${val}</text>`;
+  }).join('');
+  const dots = pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="var(--ink)"><title>${escapeHtml(p.name)} (${formatDate(p.date)}): ${p.total}/720</title></circle>`).join('');
+  chartEl.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Mock test score trend">${gridLines}${pts.length > 1 ? `<path d="${pathD}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${dots}</svg>`;
+  listEl.innerHTML = sorted.slice().reverse().map(mock => {
+    const total = mockTotal(mock);
+    return `<div class="mock-row"><div><strong>${escapeHtml(mock.name || 'Mock test')}</strong><small>${formatDate(mock.date || isoToday)}</small></div><span class="mock-breakdown">P ${mock.physics} · C ${mock.chemistry} · B ${mock.biology}</span><span class="mock-score-pill">${total}/720</span><button type="button" class="mock-delete" data-delete-mock="${escapeHtml(mock.id)}" aria-label="Delete ${escapeHtml(mock.name || 'mock test')}">×</button></div>`;
+  }).join('');
+  $$('[data-delete-mock]').forEach(btn => btn.addEventListener('click', () => {
+    if (!confirm('Delete this mock test entry?')) return;
+    mockTests = mockTests.filter(item => String(item.id) !== String(btn.dataset.deleteMock));
+    save(); renderMockTracker(); toast('Mock test deleted.');
+  }));
 }
 
 function renderSyllabus() {
   const completed = completedChapters().length;
   $('#syllabusProgressText').textContent = `${completed} / ${chapters.length} complete`;
   const openIds = new Set($$('[data-chapter-card][open]').map(card => card.dataset.chapterCard));
-  const filtered = currentSyllabusFilter === 'all' ? chapters : chapters.filter(chapter => chapter.subject === currentSyllabusFilter);
-  $('#syllabusChecklist').innerHTML = filtered.map((chapter, index) => {
+  const query = currentSyllabusQuery.trim().toLowerCase();
+  const filtered = chapters.filter(chapter => {
+    if (currentSyllabusFilter !== 'all' && chapter.subject !== currentSyllabusFilter) return false;
+    if (currentSyllabusClass !== 'all' && !String(chapter.class).includes(currentSyllabusClass)) return false;
+    const state = stateFor(chapter.id);
+    if (currentSyllabusStatus === 'remaining' && state.complete) return false;
+    if (currentSyllabusStatus === 'complete' && !state.complete) return false;
+    if (currentSyllabusStatus === 'started' && (state.complete || !chapterStarted(chapter))) return false;
+    if (currentSyllabusStatus === 'weak' && !['weak', 'review'].includes(state.confidence)) return false;
+    if (query) {
+      const hay = `${chapter.title} ${chapter.subject} ${chapter.class} ${chapter.topics.join(' ')}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+  const confLabels = { weak: 'Weak', review: 'Review', solid: 'Solid' };
+  $('#syllabusChecklist').innerHTML = filtered.length ? filtered.map((chapter, index) => {
     const state = stateFor(chapter.id);
     const topicCount = chapter.topics.filter((_, topicIndex) => state.topics?.[topicIndex]).length;
-    return `<details class="chapter-card ${state.complete ? 'is-complete' : ''}" data-chapter-card="${chapter.id}"><summary><span class="chapter-number">${String(index + 1).padStart(2, '0')}</span><span class="chapter-heading"><strong>${escapeHtml(chapter.title)}</strong><small>${chapter.class} · ${chapter.subject}</small></span><span class="chapter-meta">~${chapter.hours}h first pass<br>${topicCount}/${chapter.topics.length} · ${state.pyqs ? 'PYQs ✓' : 'PYQs —'}</span><span class="summary-mark">${state.complete ? '✓' : '+'}</span></summary><div class="chapter-body"><p class="chapter-time">Rough average: <strong>~${chapter.hours} focused hours</strong> for a first pass with notes and examples.</p><label class="chapter-complete"><input type="checkbox" data-chapter-complete="${chapter.id}" ${state.complete ? 'checked' : ''} /> Mark chapter complete</label><p class="topic-label">TOPICS</p><div class="topic-list">${chapter.topics.map((topic, topicIndex) => `<label class="topic-row"><input type="checkbox" data-topic-chapter="${chapter.id}" data-topic-index="${topicIndex}" ${state.topics?.[topicIndex] ? 'checked' : ''} /><span>${escapeHtml(topic)}</span></label>`).join('')}</div><label class="pyq-row"><input type="checkbox" data-pyq="${chapter.id}" ${state.pyqs ? 'checked' : ''} /><span>PYQs completed for this chapter</span></label></div></details>`;
-  }).join('');
+    const conf = state.confidence || '';
+    const confBadge = conf && confLabels[conf] ? `<span class="confidence-badge conf-${conf}">${confLabels[conf]}</span>` : '';
+    const confBtns = ['weak', 'review', 'solid'].map(level => `<button type="button" class="confidence-btn${conf === level ? ' is-active' : ''}" data-confidence-chapter="${chapter.id}" data-confidence-level="${level}">${confLabels[level]}</button>`).join('');
+    return `<details class="chapter-card ${state.complete ? 'is-complete' : ''}" data-chapter-card="${chapter.id}"><summary><span class="chapter-number">${String(index + 1).padStart(2, '0')}</span><span class="chapter-heading"><strong>${escapeHtml(chapter.title)}${confBadge}</strong><small>${chapter.class} · ${chapter.subject}</small></span><span class="chapter-meta">~${chapter.hours}h first pass<br>${topicCount}/${chapter.topics.length} · ${state.pyqs ? 'PYQs ✓' : 'PYQs —'}</span><span class="summary-mark">${state.complete ? '✓' : '+'}</span></summary><div class="chapter-body"><p class="chapter-time">Rough average: <strong>~${chapter.hours} focused hours</strong> for a first pass with notes and examples.</p><label class="chapter-complete"><input type="checkbox" data-chapter-complete="${chapter.id}" ${state.complete ? 'checked' : ''} /> Mark chapter complete</label><p class="topic-label">TOPICS</p><div class="topic-list">${chapter.topics.map((topic, topicIndex) => `<label class="topic-row"><input type="checkbox" data-topic-chapter="${chapter.id}" data-topic-index="${topicIndex}" ${state.topics?.[topicIndex] ? 'checked' : ''} /><span>${escapeHtml(topic)}</span></label>`).join('')}</div><label class="pyq-row"><input type="checkbox" data-pyq="${chapter.id}" ${state.pyqs ? 'checked' : ''} /><span>PYQs completed for this chapter</span></label><div class="confidence-row"><span>REVISION CONFIDENCE</span><div class="confidence-group">${confBtns}</div></div></div></details>`;
+  }).join('') : '<div class="empty-state" style="grid-column:1 / -1;">No chapters match your current search or filters.</div>';
   $$('[data-chapter-card]').forEach(card => { if (openIds.has(card.dataset.chapterCard)) card.open = true; });
   $$('[data-chapter-complete]').forEach(input => input.addEventListener('change', () => { updateChapter(input.dataset.chapterComplete, { complete: input.checked }); }));
   $$('[data-pyq]').forEach(input => input.addEventListener('change', () => { updateChapter(input.dataset.pyq, { pyqs: input.checked }); }));
   $$('[data-topic-chapter]').forEach(input => input.addEventListener('change', () => { const state = stateFor(input.dataset.topicChapter); updateChapter(input.dataset.topicChapter, { topics: { ...state.topics, [input.dataset.topicIndex]: input.checked } }); }));
+  $$('[data-confidence-chapter]').forEach(btn => btn.addEventListener('click', () => {
+    const id = btn.dataset.confidenceChapter;
+    const level = btn.dataset.confidenceLevel;
+    const prev = stateFor(id);
+    const nextConf = prev.confidence === level ? '' : level;
+    chapterState[id] = { ...prev, confidence: nextConf };
+    saveSyllabus();
+    renderSyllabus();
+    renderReadiness();
+    const card = document.querySelector(`[data-chapter-card="${id}"]`);
+    if (card) card.open = true;
+  }));
   renderEstimate();
 }
 function updateChapter(id, patch) {
@@ -1088,40 +1242,81 @@ $('#taskForm').addEventListener('submit', (event) => {
   tasks.push({ id: Date.now(), title, subject: $('#taskSubject').value, duration: Number($('#taskDuration').value), date: $('#taskDate').value, done: false, system: false });
   save(); $('#taskForm').reset(); $('#taskDialog').close(); render();
 });
-function applyActiveView() {
-  const stored = localStorage.getItem('pulseActiveView') || 'dashboard';
-  const view = ['dashboard', 'plan', 'syllabus', 'progress', 'aspirants', 'notes'].includes(stored) ? stored : 'dashboard';
-  document.body.dataset.view = view;
-  $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view));
-  $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
-  if (view === 'aspirants') refreshCloudProfiles();
-}
-$$('[data-view]').forEach(button => button.addEventListener('click', () => {
+function switchView(view, preserveScroll = true) {
+  const valid = ['dashboard', 'plan', 'syllabus', 'progress', 'aspirants', 'notes'].includes(view) ? view : 'dashboard';
   const scrollY = window.scrollY;
-  const view = button.dataset.view;
-  localStorage.setItem('pulseActiveView', view);
-  document.body.dataset.view = view;
-  $$('.nav-link').forEach(nav => nav.classList.toggle('active', nav.dataset.view === view));
-  $$('.view').forEach(item => item.classList.toggle('active', item.id === `${view}View`));
-  if (view === 'aspirants') refreshCloudProfiles();
-  requestAnimationFrame(() => window.scrollTo(0, scrollY));
-}));
+  localStorage.setItem('pulseActiveView', valid);
+  document.body.dataset.view = valid;
+  $$('.nav-link, .mobile-nav-item[data-view]').forEach(nav => nav.classList.toggle('active', nav.dataset.view === valid));
+  $$('.view').forEach(item => item.classList.toggle('active', item.id === `${valid}View`));
+  if (valid === 'aspirants') refreshCloudProfiles();
+  if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, scrollY));
+}
+function applyActiveView() {
+  switchView(localStorage.getItem('pulseActiveView') || 'dashboard', false);
+}
+$$('[data-view]').forEach(button => button.addEventListener('click', () => switchView(button.dataset.view, true)));
 $$('[data-filter]').forEach(button => button.addEventListener('click', () => { currentFilter = button.dataset.filter; $$('[data-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderTasks(); }));
 $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', () => { currentSyllabusFilter = button.dataset.syllabusFilter; $$('[data-syllabus-filter]').forEach(filter => filter.classList.toggle('active', filter === button)); renderSyllabus(); }));
+$$('[data-syllabus-status]').forEach(button => button.addEventListener('click', () => { currentSyllabusStatus = button.dataset.syllabusStatus; $$('[data-syllabus-status]').forEach(chip => chip.classList.toggle('active', chip === button)); renderSyllabus(); }));
+$('#syllabusClassFilter')?.addEventListener('change', event => { currentSyllabusClass = event.target.value; renderSyllabus(); });
+$('#syllabusSearch')?.addEventListener('input', event => { currentSyllabusQuery = event.target.value; renderSyllabus(); });
+$('#mobileSettingsButton')?.addEventListener('click', openSettings);
+$('#notesSearch')?.addEventListener('input', event => { currentNotesQuery = event.target.value; renderNotes(); });
 $('#addUserButtonPage').addEventListener('click', addProfile);
 $('#authForm').addEventListener('submit', handleAuth);
 $('#authSwitch').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
 $('#logoutButton').addEventListener('click', async () => {
-  ['#settingsDialog', '#noteDialog', '#taskDialog'].forEach(sel => { const dlg = $(sel); if (dlg?.open) dlg.close(); });
+  ['#settingsDialog', '#noteDialog', '#taskDialog', '#mockDialog', '#commandDialog'].forEach(sel => { const dlg = $(sel); if (dlg?.open) dlg.close(); });
+  toggleSoundPopover(false);
+  if (calmMode !== 'off') setCalmMode('off');
   if (cloudEnabled && auth.currentUser) { try { await auth.signOut(); } catch (error) { console.warn('Sign out failed.', error); } }
   localStorage.removeItem('pulseAuthId');
   showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register');
 });
 $('#refreshLeaderboardButton').addEventListener('click', () => refreshCloudProfiles());
 
-function updateTimer() { const minutes = Math.floor(timerSeconds / 60); const seconds = timerSeconds % 60; $('#timerDisplay').textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`; }
+const baseDocTitle = 'Pulse Plan — NEET Study Planner';
+function updateTimer() {
+  const minutes = Math.floor(timerSeconds / 60);
+  const seconds = timerSeconds % 60;
+  const formatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  $('#timerDisplay').textContent = formatted;
+  document.title = timerRunning ? `${formatted} — Pulse Plan` : baseDocTitle;
+}
 function resetTimer() { clearInterval(timerInterval); timerRunning = false; timerSeconds = selectedTimerMinutes * 60; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = 'Ready when you are.'; updateTimer(); }
-$('#timerButton').addEventListener('click', () => { timerRunning = !timerRunning; $('#timerButton').textContent = timerRunning ? 'Pause focus' : 'Resume focus'; $('#timerStatus').textContent = timerRunning ? 'Stay with it. You’re doing great.' : 'Paused for a moment.'; if (timerRunning) timerInterval = setInterval(() => { if (timerSeconds <= 0) { clearInterval(timerInterval); timerRunning = false; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = `${selectedTimerMinutes}-minute session logged. Take a short break!`; tasks.push({ id: `focus-${Date.now()}`, title: `Focus session — ${selectedTimerMinutes} min`, subject: 'Focus', duration: selectedTimerMinutes, date: isoToday, done: true, system: false }); save(); render(); return; } timerSeconds--; updateTimer(); }, 1000); else clearInterval(timerInterval); });
+$('#timerButton').addEventListener('click', () => {
+  timerRunning = !timerRunning;
+  $('#timerButton').textContent = timerRunning ? 'Pause focus' : 'Resume focus';
+  $('#timerStatus').textContent = timerRunning ? 'Stay with it. You’re doing great.' : 'Paused for a moment.';
+  if (soundSyncTimer) {
+    if (timerRunning && calmMode === 'off') {
+      calmMode = localStorage.getItem('pulseLastCalmMode') || '432';
+      startCalmAudio(calmMode);
+      updateSoundButton();
+    } else if (!timerRunning && calmMode !== 'off') {
+      stopCalmAudio();
+      calmMode = 'off';
+      updateSoundButton();
+    }
+  }
+  if (timerRunning) timerInterval = setInterval(() => {
+    if (timerSeconds <= 0) {
+      clearInterval(timerInterval);
+      timerRunning = false;
+      $('#timerButton').textContent = 'Start focus';
+      $('#timerStatus').textContent = `${selectedTimerMinutes}-minute session logged. Take a short break!`;
+      tasks.push({ id: `focus-${Date.now()}`, title: `Focus session — ${selectedTimerMinutes} min`, subject: 'Focus', duration: selectedTimerMinutes, date: isoToday, done: true, system: false });
+      playCompletionChime();
+      toast(`${selectedTimerMinutes}m focus session logged.`);
+      if (soundSyncTimer && calmMode !== 'off') { stopCalmAudio(); calmMode = 'off'; updateSoundButton(); }
+      document.title = baseDocTitle;
+      save(); render(); return;
+    }
+    timerSeconds--; updateTimer();
+  }, 1000);
+  else { clearInterval(timerInterval); document.title = baseDocTitle; }
+});
 $('#resetTimerButton').addEventListener('click', resetTimer);
 $$('.preset').forEach(preset => preset.addEventListener('click', () => { $$('.preset').forEach(item => item.classList.remove('active')); preset.classList.add('active'); selectedTimerMinutes = Number(preset.dataset.minutes); localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes)); $('#customTimerMinutes').value = ''; resetTimer(); }));
 $('#applyTimerButton').addEventListener('click', () => { const minutes = Number($('#customTimerMinutes').value); if (!minutes || minutes < 1 || minutes > 180) return; selectedTimerMinutes = Math.round(minutes); localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes)); $$('.preset').forEach(item => item.classList.remove('active')); resetTimer(); $('#timerStatus').textContent = `${selectedTimerMinutes}-minute focus ready.`; });
@@ -1203,13 +1398,98 @@ const calmAudioModes = {
   }
 };
 let calmMode = 'off';
+let calmVolume = Number(localStorage.getItem('pulseSoundVolume'));
+if (Number.isNaN(calmVolume) || localStorage.getItem('pulseSoundVolume') === null) calmVolume = 70;
+calmVolume = Math.max(0, Math.min(100, calmVolume));
+let soundNoiseEnabled = localStorage.getItem('pulseSoundNoise') === '1';
+let soundSyncTimer = localStorage.getItem('pulseSoundSyncTimer') === '1';
 let calmCtx = null;
 let calmMaster = null;
 let calmReverb = null;
 let calmDry = null;
 let calmWet = null;
+let calmNoiseSource = null;
+let calmNoiseGain = null;
 let calmTimers = [];
 let calmRunId = 0;
+
+function toast(message, duration = 2600) {
+  const stack = $('#toastStack');
+  if (!stack || !message) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  stack.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('is-visible'));
+  setTimeout(() => {
+    el.classList.remove('is-visible');
+    setTimeout(() => el.remove(), 260);
+  }, duration);
+}
+function calmMasterTarget() {
+  return Math.max(0.0001, (calmVolume / 100) * 0.42);
+}
+function updateNoiseLayer() {
+  if (!calmCtx || !calmMaster) return;
+  const shouldPlay = soundNoiseEnabled && (calmMode !== 'off');
+  if (shouldPlay && !calmNoiseSource) {
+    const length = calmCtx.sampleRate * 3;
+    const buffer = calmCtx.createBuffer(2, length, calmCtx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let last = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.02 * white) / 1.02;
+        data[i] = last * 3.1;
+      }
+    }
+    const src = calmCtx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    const filter = calmCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, calmCtx.currentTime);
+    const gain = calmCtx.createGain();
+    gain.gain.setValueAtTime(0.0001, calmCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.14, calmCtx.currentTime + 1.0);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(calmMaster);
+    src.start();
+    calmNoiseSource = src;
+    calmNoiseGain = gain;
+  } else if (!shouldPlay && calmNoiseSource && calmNoiseGain) {
+    const src = calmNoiseSource;
+    const gain = calmNoiseGain;
+    calmNoiseSource = null;
+    calmNoiseGain = null;
+    const now = calmCtx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.6);
+    setTimeout(() => { try { src.stop(); src.disconnect(); gain.disconnect(); } catch (e) {} }, 700);
+  }
+}
+function playCompletionChime() {
+  const ctx = ensureCalmBus();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  [432, 648, 864].forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+    gain.gain.setValueAtTime(0.0001, now + idx * 0.09);
+    gain.gain.linearRampToValueAtTime(0.065 / (idx + 1), now + idx * 0.09 + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.09 + 2.6);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.onended = () => { try { osc.disconnect(); gain.disconnect(); } catch (e) {} };
+    osc.start(now + idx * 0.09);
+    osc.stop(now + idx * 0.09 + 2.7);
+  });
+}
 
 function calmNoteFreq(preset, semiFromA4) {
   return preset.refHz * Math.pow(2, (semiFromA4 - preset.refSemi) / 12);
@@ -1317,6 +1597,7 @@ function playCalmTone(freq, { duration = 3.6, attack = 0.045, gain = 0.08, cutof
 function stopCalmAudio() {
   calmRunId++;
   clearCalmTimers();
+  updateNoiseLayer();
   if (!calmCtx || !calmMaster) return;
   const now = calmCtx.currentTime;
   calmMaster.gain.cancelScheduledValues(now);
@@ -1332,11 +1613,13 @@ function startCalmAudio(mode) {
   calmRunId++;
   const runId = calmRunId;
   clearCalmTimers();
+  localStorage.setItem('pulseLastCalmMode', mode);
 
   const now = ctx.currentTime;
   calmMaster.gain.cancelScheduledValues(now);
   calmMaster.gain.setValueAtTime(Math.max(0.0001, calmMaster.gain.value), now);
-  calmMaster.gain.exponentialRampToValueAtTime(0.36, now + 1.0);
+  calmMaster.gain.exponentialRampToValueAtTime(calmMasterTarget(), now + 1.0);
+  updateNoiseLayer();
 
   const beatMs = Math.round(60000 / preset.bpm);
   const barMs = beatMs * 4;
@@ -1389,25 +1672,73 @@ function startCalmAudio(mode) {
 }
 function updateSoundButton() {
   const button = $('#soundButton');
-  if (!button) return;
-  const playing = calmMode !== 'off';
-  const preset = calmAudioModes[calmMode];
-  button.classList.toggle('is-playing', playing);
-  button.setAttribute('aria-pressed', String(playing));
-  button.title = playing
-    ? `Calm music: ${preset.label} (click to switch / turn off)`
-    : 'Calm music: Off (click for 432 Hz / 528 Hz)';
+  if (button) {
+    const playing = calmMode !== 'off';
+    const preset = calmAudioModes[calmMode];
+    button.classList.toggle('is-playing', playing);
+    button.setAttribute('aria-pressed', String(playing));
+    button.title = playing
+      ? `Calm music: ${preset.label} (click to switch / turn off)`
+      : 'Calm music: Off (click for 432 Hz / 528 Hz)';
+  }
+  $$('[data-sound-mode]').forEach(chip => chip.classList.toggle('is-active', chip.dataset.soundMode === calmMode));
+  const volEl = $('#soundVolume');
+  if (volEl) volEl.value = String(calmVolume);
+  const volLabel = $('#soundVolumeLabel');
+  if (volLabel) volLabel.textContent = `${calmVolume}%`;
+  const noiseEl = $('#soundNoiseToggle');
+  if (noiseEl) noiseEl.checked = soundNoiseEnabled;
+  const syncEl = $('#soundSyncTimer');
+  if (syncEl) syncEl.checked = soundSyncTimer;
+}
+function setCalmMode(nextMode) {
+  calmMode = nextMode;
+  if (calmMode === 'off') stopCalmAudio();
+  else startCalmAudio(calmMode);
+  updateSoundButton();
+}
+function toggleSoundPopover(force) {
+  const pop = $('#soundPopover');
+  const caret = $('#soundMenuButton');
+  if (!pop) return;
+  const show = typeof force === 'boolean' ? force : pop.hidden;
+  pop.hidden = !show;
+  caret?.setAttribute('aria-expanded', String(show));
 }
 const soundBtn = $('#soundButton');
 if (soundBtn) {
   soundBtn.addEventListener('click', () => {
-    calmMode = calmMode === 'off' ? '432' : calmMode === '432' ? '528' : 'off';
-    if (calmMode === 'off') stopCalmAudio();
-    else startCalmAudio(calmMode);
-    updateSoundButton();
+    setCalmMode(calmMode === 'off' ? '432' : calmMode === '432' ? '528' : 'off');
   });
+  soundBtn.addEventListener('contextmenu', event => { event.preventDefault(); toggleSoundPopover(); });
   updateSoundButton();
 }
+$('#soundMenuButton')?.addEventListener('click', event => { event.stopPropagation(); toggleSoundPopover(); });
+$('#closeSoundPopover')?.addEventListener('click', () => toggleSoundPopover(false));
+$$('[data-sound-mode]').forEach(chip => chip.addEventListener('click', () => setCalmMode(chip.dataset.soundMode)));
+$('#soundVolume')?.addEventListener('input', event => {
+  calmVolume = Number(event.target.value);
+  localStorage.setItem('pulseSoundVolume', String(calmVolume));
+  const volLabel = $('#soundVolumeLabel');
+  if (volLabel) volLabel.textContent = `${calmVolume}%`;
+  if (calmCtx && calmMaster && calmMode !== 'off') {
+    calmMaster.gain.setTargetAtTime(calmMasterTarget(), calmCtx.currentTime, 0.08);
+  }
+});
+$('#soundNoiseToggle')?.addEventListener('change', event => {
+  soundNoiseEnabled = event.target.checked;
+  localStorage.setItem('pulseSoundNoise', soundNoiseEnabled ? '1' : '0');
+  updateNoiseLayer();
+});
+$('#soundSyncTimer')?.addEventListener('change', event => {
+  soundSyncTimer = event.target.checked;
+  localStorage.setItem('pulseSoundSyncTimer', soundSyncTimer ? '1' : '0');
+  toast(soundSyncTimer ? 'Focus music will sync with timer.' : 'Timer audio sync turned off.');
+});
+document.addEventListener('click', event => {
+  const pop = $('#soundPopover');
+  if (pop && !pop.hidden && !event.target.closest('.sound-wrap')) toggleSoundPopover(false);
+});
 function applySidebar() {
   document.body.classList.toggle('sidebar-collapsed', sidebarCollapsed);
   const button = $('#sidebarToggle');
@@ -1450,10 +1781,25 @@ function sanitizeNoteHtml(html) {
 }
 function notePlainText(html) { const holder = document.createElement('div'); holder.innerHTML = html || ''; return holder.textContent || ''; }
 function noteStatus(message) { $('#noteStatus').textContent = message; }
+function updateNoteWordCount() {
+  const el = $('#noteWordCount');
+  if (!el) return;
+  const text = notePlainText($('#noteEditor')?.innerHTML || '').trim();
+  const words = text ? text.split(/\s+/).length : 0;
+  el.textContent = `${words} word${words === 1 ? '' : 's'}`;
+}
 function renderNotes() {
   $('#notesMode').textContent = cloudEnabled ? 'Shared live' : 'This browser';
-  const sorted = notes.slice().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
-  $('#notesList').innerHTML = sorted.length ? sorted.map(note => `<button type="button" class="note-card" data-note="${escapeHtml(note.id)}" aria-label="Open note: ${escapeHtml(note.title || 'Untitled note')}"><strong>${escapeHtml(note.title || 'Untitled note')}</strong><small>${escapeHtml(note.author || 'Aspirant')} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small><span class="note-preview">${escapeHtml(notePlainText(note.html).slice(0, 140))}</span></button>`).join('') : '<div class="empty-state">No shared notes yet. Start one.</div>';
+  const query = currentNotesQuery.trim().toLowerCase();
+  const sorted = notes
+    .filter(note => {
+      if (!query) return true;
+      const hay = `${note.title || ''} ${note.author || ''} ${notePlainText(note.html)}`.toLowerCase();
+      return hay.includes(query);
+    })
+    .slice()
+    .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  $('#notesList').innerHTML = sorted.length ? sorted.map(note => `<button type="button" class="note-card" data-note="${escapeHtml(note.id)}" aria-label="Open note: ${escapeHtml(note.title || 'Untitled note')}"><strong>${escapeHtml(note.title || 'Untitled note')}</strong><small>${escapeHtml(note.author || 'Aspirant')} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small><span class="note-preview">${escapeHtml(notePlainText(note.html).slice(0, 140))}</span></button>`).join('') : `<div class="empty-state">${query ? 'No notes match your search.' : 'No shared notes yet. Start one.'}</div>`;
   $$('[data-note]').forEach(card => card.addEventListener('click', () => openNote(card.dataset.note)));
 }
 function openNote(id) {
@@ -1465,6 +1811,7 @@ function openNote(id) {
   $('#noteMeta').textContent = `${note.author || 'Shared'} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN')}`;
   $('#noteDialogTitle').textContent = 'Edit note';
   noteStatus('');
+  updateNoteWordCount();
   if (!$('#noteDialog').open) $('#noteDialog').showModal();
 }
 function resetNoteEditor() {
@@ -1473,6 +1820,7 @@ function resetNoteEditor() {
   $('#noteEditor').innerHTML = '';
   $('#noteMeta').textContent = '';
   noteStatus('');
+  updateNoteWordCount();
 }
 function newNote() {
   resetNoteEditor();
@@ -1548,6 +1896,13 @@ $('#closeNoteDialog').addEventListener('click', () => $('#noteDialog').close());
 $('#closeNoteButton').addEventListener('click', () => $('#noteDialog').close());
 $('#saveNoteButton').addEventListener('click', saveNote);
 $('#deleteNoteButton').addEventListener('click', deleteNote);
+$('#copyNoteButton')?.addEventListener('click', async () => {
+  const text = `${$('#noteTitle').value.trim()}\n\n${notePlainText($('#noteEditor').innerHTML)}`.trim();
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); toast('Note text copied.'); }
+  catch (error) { noteStatus('Copy unavailable in this browser.'); }
+});
+$('#noteEditor').addEventListener('input', updateNoteWordCount);
 $('#noteEditor').addEventListener('paste', event => {
   const html = event.clipboardData?.getData('text/html');
   if (!html) return;
@@ -1635,12 +1990,13 @@ $('#saveSettingsButton').addEventListener('click', () => {
 });
 $('#exportButton').addEventListener('click', () => {
   const profile = profiles.find(item => item.id === activeProfileId);
-  const data = { app: 'Pulse Plan', exportedAt: new Date().toISOString(), name: profile?.name || 'Aspirant', tasks, chapterState, scheduleStartedAt, settings: planSettings };
+  const data = { app: 'Pulse Plan', exportedAt: new Date().toISOString(), name: profile?.name || 'Aspirant', tasks, chapterState, mockTests, scheduleStartedAt, settings: planSettings };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url; link.download = `pulse-plan-${isoToday}.json`; link.click();
   URL.revokeObjectURL(url);
   $('#settingsNote').textContent = 'Backup downloaded.';
+  toast('Backup downloaded.');
 });
 $('#importButton').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', async (event) => {
@@ -1651,11 +2007,13 @@ $('#importFile').addEventListener('change', async (event) => {
     if (!Array.isArray(data.tasks) || !data.chapterState || typeof data.chapterState !== 'object') throw new Error('Invalid backup');
     tasks = data.tasks;
     chapterState = data.chapterState;
+    if (Array.isArray(data.mockTests)) mockTests = data.mockTests;
     scheduleStartedAt = data.scheduleStartedAt || isoToday;
     planSettings = settingsFor({ settings: data.settings });
     syncSettingsForm();
     save(); render();
     $('#settingsNote').textContent = 'Backup restored.';
+    toast('Backup restored.');
   } catch (error) { $('#settingsNote').textContent = 'Could not read that backup.'; }
   event.target.value = '';
 });
@@ -1781,7 +2139,157 @@ async function initApp() {
   const activePreset = $$('.preset').find(preset => Number(preset.dataset.minutes) === selectedTimerMinutes);
   if (activePreset) { $$('.preset').forEach(preset => preset.classList.remove('active')); activePreset.classList.add('active'); }
 }
+function openMockDialog() {
+  const dialog = $('#mockDialog');
+  if (!dialog) return;
+  $('#mockDate').value = isoToday;
+  updateMockPreview();
+  dialog.showModal();
+  $('#mockName').focus();
+}
+function updateMockPreview() {
+  const p = Number($('#mockPhysics')?.value) || 0;
+  const c = Number($('#mockChemistry')?.value) || 0;
+  const b = Number($('#mockBiology')?.value) || 0;
+  const el = $('#mockTotalPreview');
+  if (el) el.textContent = `${p + c + b} / 720`;
+}
+['#addMockButton', '#addMockButtonInline'].forEach(sel => $(sel)?.addEventListener('click', openMockDialog));
+$('#closeMockDialog')?.addEventListener('click', () => $('#mockDialog')?.close());
+['#mockPhysics', '#mockChemistry', '#mockBiology'].forEach(sel => $(sel)?.addEventListener('input', updateMockPreview));
+$('#mockForm')?.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = $('#mockName').value.trim();
+  const date = $('#mockDate').value;
+  if (!name || !isValidIsoDate(date)) return;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
+  const entry = {
+    id: `mock-${Date.now()}`,
+    name,
+    date,
+    physics: clamp($('#mockPhysics').value, -45, 180),
+    chemistry: clamp($('#mockChemistry').value, -45, 180),
+    biology: clamp($('#mockBiology').value, -90, 360),
+    createdAt: Date.now()
+  };
+  mockTests.push(entry);
+  save();
+  $('#mockForm').reset();
+  $('#mockDialog').close();
+  renderMockTracker();
+  toast(`Logged ${mockTotal(entry)}/720 — ${entry.name}`);
+});
+
+let commandItems = [];
+let commandActiveIdx = 0;
+function buildCommandItems(query = '') {
+  const q = query.trim().toLowerCase();
+  const base = [
+    { group: 'VIEWS', label: 'Dashboard', hint: 'Key 1', run: () => switchView('dashboard') },
+    { group: 'VIEWS', label: 'My plan', hint: 'Key 2', run: () => switchView('plan') },
+    { group: 'VIEWS', label: 'Syllabus', hint: 'Key 3', run: () => switchView('syllabus') },
+    { group: 'VIEWS', label: 'Progress & Mock tracker', hint: 'Key 4', run: () => switchView('progress') },
+    { group: 'VIEWS', label: 'Aspirants leaderboard', hint: 'Key 5', run: () => switchView('aspirants') },
+    { group: 'VIEWS', label: 'Shared notes', hint: 'Key 6', run: () => switchView('notes') },
+    { group: 'ACTIONS', label: 'Add study task', hint: 'Task', run: openTaskDialog },
+    { group: 'ACTIONS', label: 'New shared note', hint: 'Note', run: newNote },
+    { group: 'ACTIONS', label: 'Log mock test score (720)', hint: 'Mock', run: openMockDialog },
+    { group: 'ACTIONS', label: 'Refresh automatic route', hint: 'Replan', run: () => { const res = refreshAutomaticRoute(true); render(); toast(res.status === 'complete' ? 'Today’s target is already complete.' : 'Plan refreshed.'); } },
+    { group: 'ACTIONS', label: 'Open settings & backup', hint: 'Prefs', run: openSettings },
+    { group: 'ACTIONS', label: 'Cycle theme (auto / light / dark)', hint: themeMode, run: () => $('#themeButton').click() },
+    { group: 'ACTIONS', label: 'Calm music: Off / 432 Hz / 528 Hz', hint: calmMode, run: () => $('#soundButton').click() }
+  ];
+  const chapterHits = q.length >= 2
+    ? chapters.filter(ch => `${ch.title} ${ch.subject} ${ch.topics.join(' ')}`.toLowerCase().includes(q)).slice(0, 10).map(ch => ({
+        group: 'CHAPTERS',
+        label: ch.title,
+        hint: `${ch.subject} · ${stateFor(ch.id).complete ? 'Done' : 'Left'}`,
+        run: () => {
+          currentSyllabusFilter = 'all';
+          currentSyllabusStatus = 'all';
+          currentSyllabusClass = 'all';
+          currentSyllabusQuery = ch.title;
+          const sInput = $('#syllabusSearch');
+          if (sInput) sInput.value = ch.title;
+          $$('[data-syllabus-filter]').forEach(b => b.classList.toggle('active', b.dataset.syllabusFilter === 'all'));
+          $$('[data-syllabus-status]').forEach(b => b.classList.toggle('active', b.dataset.syllabusStatus === 'all'));
+          const cls = $('#syllabusClassFilter');
+          if (cls) cls.value = 'all';
+          switchView('syllabus');
+          renderSyllabus();
+          const card = document.querySelector(`[data-chapter-card="${ch.id}"]`);
+          if (card) card.open = true;
+        }
+      }))
+    : [];
+  const filtered = q ? base.filter(item => `${item.label} ${item.group} ${item.hint}`.toLowerCase().includes(q)) : base;
+  return [...filtered, ...chapterHits];
+}
+function renderCommandList() {
+  const list = $('#commandList');
+  if (!list) return;
+  const query = $('#commandInput')?.value || '';
+  commandItems = buildCommandItems(query);
+  if (commandActiveIdx >= commandItems.length) commandActiveIdx = 0;
+  if (!commandItems.length) { list.innerHTML = '<div class="empty-state" style="padding:24px;">No matching actions or chapters.</div>'; return; }
+  let lastGroup = '';
+  list.innerHTML = commandItems.map((item, idx) => {
+    const header = item.group !== lastGroup ? `<div class="command-group">${escapeHtml(item.group)}</div>` : '';
+    lastGroup = item.group;
+    return `${header}<button type="button" class="command-item${idx === commandActiveIdx ? ' is-active' : ''}" role="option" aria-selected="${idx === commandActiveIdx}" data-cmd-idx="${idx}"><span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.hint)}</small></button>`;
+  }).join('');
+  $$('[data-cmd-idx]').forEach(btn => btn.addEventListener('click', () => runCommandItem(Number(btn.dataset.cmdIdx))));
+}
+function runCommandItem(idx) {
+  const item = commandItems[idx];
+  if (!item) return;
+  $('#commandDialog')?.close();
+  item.run();
+}
+function openCommandPalette() {
+  if (document.body.classList.contains('auth-locked')) return;
+  const dialog = $('#commandDialog');
+  if (!dialog) return;
+  commandActiveIdx = 0;
+  $('#commandInput').value = '';
+  renderCommandList();
+  if (!dialog.open) dialog.showModal();
+  $('#commandInput').focus();
+}
+$('#commandButton')?.addEventListener('click', openCommandPalette);
+$('#closeCommandDialog')?.addEventListener('click', () => $('#commandDialog')?.close());
+$('#commandInput')?.addEventListener('input', () => { commandActiveIdx = 0; renderCommandList(); });
+$('#commandInput')?.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown') { event.preventDefault(); commandActiveIdx = (commandActiveIdx + 1) % Math.max(1, commandItems.length); renderCommandList(); }
+  else if (event.key === 'ArrowUp') { event.preventDefault(); commandActiveIdx = (commandActiveIdx - 1 + Math.max(1, commandItems.length)) % Math.max(1, commandItems.length); renderCommandList(); }
+  else if (event.key === 'Enter') { event.preventDefault(); runCommandItem(commandActiveIdx); }
+});
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    const dlg = $('#commandDialog');
+    if (dlg?.open) dlg.close(); else openCommandPalette();
+    return;
+  }
+  if (event.key === 'Escape') {
+    toggleSoundPopover(false);
+    return;
+  }
+  const tag = event.target?.tagName;
+  const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable;
+  if (editing || document.body.classList.contains('auth-locked') || event.ctrlKey || event.metaKey || event.altKey) return;
+  const viewKeys = { '1': 'dashboard', '2': 'plan', '3': 'syllabus', '4': 'progress', '5': 'aspirants', '6': 'notes' };
+  if (viewKeys[event.key] && !document.querySelector('dialog[open]')) {
+    switchView(viewKeys[event.key]);
+  }
+});
+
 initApp();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
 if (cloudEnabled) auth.onAuthStateChanged(user => {
   renderNotes();
   watchNotes();

@@ -1,0 +1,25 @@
+{
+  "name": "Pulse Plan — NEET Study Planner",
+  "short_name": "Pulse Plan",
+  "description": "Minimal NEET study planner with adaptive daily routing, Feb 1 syllabus target, live shared notes, mock tracker, and 432/528 Hz focus music.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111210",
+  "theme_color": "#111210",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
