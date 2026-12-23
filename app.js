@@ -162,6 +162,19 @@ let notesUnsub = null;
 let themeMode = localStorage.getItem('pulseThemeMode') || 'auto';
 let sidebarCollapsed = localStorage.getItem('pulseSidebarCollapsed') === '1';
 
+function safeSetStorage(key, value) {
+  try { localStorage.setItem(key, value); return true; }
+  catch (error) { console.warn(`Could not save localStorage key "${key}".`, error); return false; }
+}
+function loadDirtyIds() {
+  const arr = safeJsonParse('pulseDirtyProfiles', []);
+  return new Set(Array.isArray(arr) ? arr.map(String) : []);
+}
+function markProfileDirty(id, dirty = true) {
+  const set = loadDirtyIds();
+  if (dirty) set.add(String(id)); else set.delete(String(id));
+  safeSetStorage('pulseDirtyProfiles', JSON.stringify([...set]));
+}
 function loadProfile() {
   const profile = profiles.find(item => item.id === activeProfileId) || profiles[0];
   activeProfileId = profile.id;
@@ -179,15 +192,20 @@ function persistProfiles() {
   profile.mockTests = mockTests;
   profile.scheduleStartedAt = scheduleStartedAt;
   profile.settings = planSettings;
-  localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
-  localStorage.setItem('pulseActiveProfile', activeProfileId);
-  localStorage.setItem('pulseSyllabusVersion', syllabusVersion);
+  profile.settingsUpdatedAt = Number(profile.settingsUpdatedAt) || 0;
+  profile.deletedTaskIds = profile.deletedTaskIds && typeof profile.deletedTaskIds === 'object' ? profile.deletedTaskIds : {};
+  profile.deletedMockIds = profile.deletedMockIds && typeof profile.deletedMockIds === 'object' ? profile.deletedMockIds : {};
+  safeSetStorage('pulseProfiles', JSON.stringify(profiles));
+  safeSetStorage('pulseActiveProfile', activeProfileId);
+  safeSetStorage('pulseSyllabusVersion', syllabusVersion);
   if (cloudEnabled && profile.secretHash) {
     pendingSave = true;
+    markProfileDirty(profile.id, true);
     setSyncStatus(navigator.onLine ? 'saving' : 'offline');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => flushCloudSave(profile.id), 700);
   } else {
+    if (cloudEnabled && !profile.secretHash) markProfileDirty(profile.id, true);
     setSyncStatus('local');
   }
 }
@@ -224,16 +242,57 @@ function setSyncStatus(status, label) {
 function hasRegisteredProfile() { return profiles.some(profile => profile.secret || profile.secretHash); }
 function secretHash(value) { const text = String(value); let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return (hash >>> 0).toString(36); }
 function profileDocId(name, secret) { return `aspirant_${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${secretHash(secret)}`; }
-function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, mockTests: Array.isArray(doc.mockTests) ? doc.mockTests : [], scheduleStartedAt: doc.scheduleStartedAt || isoToday, routeReplanAt: Number(doc.routeReplanAt) || 0 }; }
+function toLocalProfile(doc) {
+  return {
+    id: doc.id,
+    name: doc.name,
+    secretHash: doc.secretHash,
+    tasks: Array.isArray(doc.tasks) ? doc.tasks : [],
+    chapterState: doc.chapterState || {},
+    mockTests: Array.isArray(doc.mockTests) ? doc.mockTests : [],
+    deletedTaskIds: doc.deletedTaskIds && typeof doc.deletedTaskIds === 'object' ? doc.deletedTaskIds : {},
+    deletedMockIds: doc.deletedMockIds && typeof doc.deletedMockIds === 'object' ? doc.deletedMockIds : {},
+    settingsUpdatedAt: Number(doc.settingsUpdatedAt) || 0,
+    scheduleStartedAt: doc.scheduleStartedAt || isoToday,
+    routeReplanAt: Number(doc.routeReplanAt) || 0
+  };
+}
 function upsertProfile(profile) { const index = profiles.findIndex(item => item.id === profile.id); if (index >= 0) profiles[index] = { ...profiles[index], ...profile }; else profiles.push(profile); }
 function systemTaskSignature(task) { return `${task.date}|${task.chapterId || ''}|${task.taskKind || ''}|${task.topicIndex ?? ''}`; }
+function mergeTombstones(a, b) {
+  const out = { ...(a && typeof a === 'object' ? a : {}) };
+  Object.entries(b && typeof b === 'object' ? b : {}).forEach(([id, ts]) => {
+    out[id] = Math.max(Number(out[id]) || 0, Number(ts) || 1);
+  });
+  return out;
+}
 function mergeProfiles(local, remote) {
-  const mergedTasks = [...(local.tasks || [])];
-  const known = new Set(mergedTasks.map(task => String(task.id)));
+  const deletedTaskIds = mergeTombstones(local.deletedTaskIds, remote.deletedTaskIds);
+  const deletedMockIds = mergeTombstones(local.deletedMockIds, remote.deletedMockIds);
+  const localReplan = Number(local.routeReplanAt) || 0;
+  const remoteReplan = Number(remote.routeReplanAt) || 0;
+  const localReplanned = localReplan > remoteReplan;
+  const remoteReplanned = remoteReplan > localReplan;
+
+  const taskMap = new Map();
+  (local.tasks || []).forEach(task => {
+    if (!task) return;
+    const key = String(task.id);
+    if (deletedTaskIds[key] && !task.system) return;
+    if (remoteReplanned && task.system && task.date === isoToday && !task.done) return;
+    taskMap.set(key, task);
+  });
+  const mergedTasks = [...taskMap.values()];
   const systemSignatures = new Set(mergedTasks.filter(task => task.system).map(systemTaskSignature));
-  const localReplanned = Number(local.routeReplanAt) > Number(remote.routeReplanAt || 0);
   (remote.tasks || []).forEach(task => {
-    if (known.has(String(task.id))) return;
+    if (!task) return;
+    const key = String(task.id);
+    if (deletedTaskIds[key] && !task.system) return;
+    if (taskMap.has(key)) {
+      const existing = taskMap.get(key);
+      if (task.done && !existing.done) existing.done = true;
+      return;
+    }
     if (task.system && task.date === isoToday && !task.carried && !task.done && task.sv !== scheduleVersion) return;
     if (localReplanned && task.system && task.date === isoToday && !task.done) return;
     if (task.system) {
@@ -241,30 +300,63 @@ function mergeProfiles(local, remote) {
       if (systemSignatures.has(signature)) return;
       systemSignatures.add(signature);
     }
-    known.add(String(task.id));
+    taskMap.set(key, task);
     mergedTasks.push(task);
   });
-  const mergedState = { ...(remote.chapterState || {}) };
-  Object.entries(local.chapterState || {}).forEach(([id, state]) => {
-    const previous = mergedState[id] || {};
+
+  const mergedState = {};
+  const allChapterIds = new Set([...Object.keys(remote.chapterState || {}), ...Object.keys(local.chapterState || {})]);
+  allChapterIds.forEach(id => {
+    const previous = remote.chapterState?.[id] || {};
+    const state = local.chapterState?.[id] || {};
     const topics = { ...(previous.topics || {}) };
     Object.entries(state.topics || {}).forEach(([index, done]) => { topics[index] = Boolean(topics[index] || done); });
-    const confidence = state.confidence || previous.confidence || '';
-    mergedState[id] = { complete: Boolean(state.complete || previous.complete), completedAt: state.completedAt || previous.completedAt || null, topics, pyqs: Boolean(state.pyqs || previous.pyqs), ...(confidence ? { confidence } : {}) };
+    const lConfTs = Number(state.confidenceUpdatedAt) || 0;
+    const rConfTs = Number(previous.confidenceUpdatedAt) || 0;
+    const useLocalConf = lConfTs > rConfTs || (lConfTs === rConfTs && Object.prototype.hasOwnProperty.call(state, 'confidence'));
+    const confidence = useLocalConf ? (state.confidence || '') : (previous.confidence || '');
+    const confidenceUpdatedAt = Math.max(lConfTs, rConfTs);
+    mergedState[id] = {
+      complete: Boolean(state.complete || previous.complete),
+      completedAt: state.completedAt || previous.completedAt || null,
+      topics,
+      pyqs: Boolean(state.pyqs || previous.pyqs),
+      ...(confidence ? { confidence } : {}),
+      ...(confidenceUpdatedAt ? { confidenceUpdatedAt } : {})
+    };
   });
-  const mergedMocks = [...(local.mockTests || [])];
-  const knownMocks = new Set(mergedMocks.map(mock => String(mock.id)));
-  (remote.mockTests || []).forEach(mock => {
-    if (!mock || knownMocks.has(String(mock.id))) return;
-    knownMocks.add(String(mock.id));
+
+  const mergedMocks = [];
+  const knownMocks = new Set();
+  [...(local.mockTests || []), ...(remote.mockTests || [])].forEach(mock => {
+    if (!mock) return;
+    const key = String(mock.id);
+    if (deletedMockIds[key] || knownMocks.has(key)) return;
+    knownMocks.add(key);
     mergedMocks.push(mock);
   });
-  return { tasks: mergedTasks, chapterState: mergedState, mockTests: mergedMocks };
+
+  const localSettingsTs = Number(local.settingsUpdatedAt) || 0;
+  const remoteSettingsTs = Number(remote.settingsUpdatedAt) || 0;
+  const settings = remoteSettingsTs > localSettingsTs ? settingsFor(remote) : settingsFor(local);
+  const settingsUpdatedAt = Math.max(localSettingsTs, remoteSettingsTs);
+  const routeReplanAt = Math.max(localReplan, remoteReplan);
+
+  return {
+    tasks: mergedTasks,
+    chapterState: mergedState,
+    mockTests: mergedMocks,
+    deletedTaskIds,
+    deletedMockIds,
+    settings,
+    settingsUpdatedAt,
+    routeReplanAt
+  };
 }
 async function flushCloudSave(id) {
-  if (!cloudEnabled || !navigator.onLine) { setSyncStatus('offline'); return; }
+  if (!cloudEnabled || !navigator.onLine) { setSyncStatus('offline'); return false; }
   const profile = profiles.find(item => item.id === id);
-  if (!profile || !profile.secretHash) return;
+  if (!profile || !profile.secretHash) return false;
   let merged = false;
   try {
     await db.runTransaction(async transaction => {
@@ -279,7 +371,10 @@ async function flushCloudSave(id) {
         tasks: profile.tasks || [],
         chapterState: profile.chapterState || {},
         mockTests: profile.mockTests || [],
+        deletedTaskIds: profile.deletedTaskIds || {},
+        deletedMockIds: profile.deletedMockIds || {},
         settings: profile.settings || planSettings,
+        settingsUpdatedAt: Number(profile.settingsUpdatedAt) || 0,
         scheduleStartedAt: profile.scheduleStartedAt || isoToday,
         routeReplanAt: Number(profile.routeReplanAt) || 0,
         rev: remoteRev + 1,
@@ -291,46 +386,80 @@ async function flushCloudSave(id) {
         profile.tasks = resolved.tasks;
         profile.chapterState = resolved.chapterState;
         profile.mockTests = resolved.mockTests;
-        tasks = resolved.tasks;
-        chapterState = resolved.chapterState;
-        mockTests = resolved.mockTests;
+        profile.deletedTaskIds = resolved.deletedTaskIds;
+        profile.deletedMockIds = resolved.deletedMockIds;
+        profile.settings = resolved.settings;
+        profile.settingsUpdatedAt = resolved.settingsUpdatedAt;
+        profile.routeReplanAt = resolved.routeReplanAt;
+        if (id === activeProfileId) {
+          tasks = resolved.tasks;
+          chapterState = resolved.chapterState;
+          mockTests = resolved.mockTests;
+          planSettings = resolved.settings;
+        }
         merged = true;
       }
       transaction.set(ref, payload, { merge: true });
       profile.rev = remoteRev + 1;
     });
     pendingSave = false;
+    markProfileDirty(id, false);
+    safeSetStorage('pulseProfiles', JSON.stringify(profiles));
     setSyncStatus('synced', merged ? 'Changes merged ✓' : 'Synced ✓');
-    if (merged) render();
+    if (merged && id === activeProfileId) render();
+    return true;
   } catch (error) {
     console.warn('Cloud save failed; will retry when online.', error);
     setSyncStatus('offline');
+    return false;
   }
 }
-window.addEventListener('online', () => { if (pendingSave) flushCloudSave(activeProfileId); });
+window.addEventListener('online', () => { if (pendingSave || loadDirtyIds().has(String(activeProfileId))) flushCloudSave(activeProfileId); });
 async function refreshCloudProfiles() {
-  if (!cloudEnabled || document.body.classList.contains('auth-locked')) return;
+  if (!cloudEnabled || document.body.classList.contains('auth-locked') || document.hidden) return;
   if (pendingSave) await flushCloudSave(activeProfileId);
   try {
     const snapshot = await db.collection('aspirants').get();
     const active = profiles.find(item => item.id === activeProfileId);
     const remote = snapshot.docs.filter(doc => !doc.id.startsWith('aspirant_')).map(doc => ({ ...toLocalProfile({ id: doc.id, ...doc.data() }), settings: settingsFor(doc.data()), rev: Number(doc.data().rev) || 0 }));
+    let pulledRemote = false;
     profiles = remote;
     if (active) {
       const current = profiles.find(item => item.id === active.id);
       if (current) {
-        current.tasks = tasks;
-        current.chapterState = chapterState;
-        current.mockTests = mockTests;
-        current.settings = planSettings;
-        current.routeReplanAt = Math.max(Number(current.routeReplanAt) || 0, Number(active.routeReplanAt) || 0);
-        current.rev = active.rev;
+        if (!pendingSave && current.rev > (Number(active.rev) || 0)) {
+          const resolved = mergeProfiles(active, current);
+          current.tasks = resolved.tasks;
+          current.chapterState = resolved.chapterState;
+          current.mockTests = resolved.mockTests;
+          current.deletedTaskIds = resolved.deletedTaskIds;
+          current.deletedMockIds = resolved.deletedMockIds;
+          current.settings = resolved.settings;
+          current.settingsUpdatedAt = resolved.settingsUpdatedAt;
+          current.routeReplanAt = resolved.routeReplanAt;
+          tasks = resolved.tasks;
+          chapterState = resolved.chapterState;
+          mockTests = resolved.mockTests;
+          planSettings = resolved.settings;
+          pulledRemote = true;
+        } else {
+          current.tasks = tasks;
+          current.chapterState = chapterState;
+          current.mockTests = mockTests;
+          current.deletedTaskIds = active.deletedTaskIds || {};
+          current.deletedMockIds = active.deletedMockIds || {};
+          current.settings = planSettings;
+          current.settingsUpdatedAt = Number(active.settingsUpdatedAt) || 0;
+          current.routeReplanAt = Math.max(Number(current.routeReplanAt) || 0, Number(active.routeReplanAt) || 0);
+          current.rev = active.rev;
+        }
       } else profiles.push(active);
     }
-    localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
-    renderLeaderboard();
-    renderCurrentUser();
-    setSyncStatus('synced');
+    safeSetStorage('pulseProfiles', JSON.stringify(profiles));
+    if (pulledRemote) render();
+    else { renderLeaderboard(); renderCurrentUser(); }
+    if (!pendingSave && !loadDirtyIds().has(String(activeProfileId))) setSyncStatus('synced');
+    else setSyncStatus('offline');
   } catch (error) { console.warn('Could not refresh shared progress.', error); setSyncStatus('offline'); }
 }
 
@@ -483,11 +612,12 @@ function render() {
 }
 
 function taskMarkup(task) {
+  const safeId = escapeHtml(task.id);
   const taskDate = task.date === isoToday ? 'Today' : formatDate(task.date);
   const carry = task.carried && !task.done ? ' · LACKING BEHIND' : '';
   const meta = `${taskDate} · ${formatDuration(task.duration)}${carry}`;
-  const action = task.system ? '<span class="task-lock">LOCKED</span>' : `<button class="task-delete" data-delete="${task.id}" aria-label="Delete ${escapeHtml(task.title)}">×</button>`;
-  return `<div class="task-item ${task.system ? 'system-task' : 'personal-task'} ${task.carried && !task.done ? 'carried-task' : ''}"><button class="task-check ${task.done ? 'done' : ''}" data-toggle="${task.id}" aria-label="Mark ${escapeHtml(task.title)} ${task.done ? 'pending' : 'complete'}">${task.done ? '✓' : ''}</button><div class="task-copy"><strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(meta)}</small></div><span class="subject-tag">${escapeHtml(task.subject)}</span>${action}</div>`;
+  const action = task.system ? '<span class="task-lock">LOCKED</span>' : `<button class="task-delete" data-delete="${safeId}" aria-label="Delete ${escapeHtml(task.title)}">×</button>`;
+  return `<div class="task-item ${task.system ? 'system-task' : 'personal-task'} ${task.carried && !task.done ? 'carried-task' : ''}"><button class="task-check ${task.done ? 'done' : ''}" data-toggle="${safeId}" aria-label="Mark ${escapeHtml(task.title)} ${task.done ? 'pending' : 'complete'}">${task.done ? '✓' : ''}</button><div class="task-copy"><strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(meta)}</small></div><span class="subject-tag">${escapeHtml(task.subject)}</span>${action}</div>`;
 }
 function renderTasks() {
   const todayTasks = tasks.filter(task => task.date === isoToday);
@@ -499,7 +629,16 @@ function renderTasks() {
   $('#allTasks').innerHTML = filtered.length ? filtered.map(taskMarkup).join('') : '<div class="empty-state">No tasks here yet.</div>';
   $('#planTaskTotal').textContent = `${filtered.length} task${filtered.length === 1 ? '' : 's'}`;
   $$('[data-toggle]').forEach(button => button.addEventListener('click', () => { const task = tasks.find(item => String(item.id) === String(button.dataset.toggle)); if (!task) return; task.done = !task.done; if (task.system && task.chapterId) { const chapter = chapters.find(item => item.id === task.chapterId); const state = stateFor(task.chapterId); const next = { ...state, topics: { ...(state.topics || {}) } }; if (task.taskKind === 'topic') next.topics[task.topicIndex] = task.done; if (task.taskKind === 'pyq') next.pyqs = task.done; next.complete = chapter ? chapter.topics.every((_, index) => next.topics?.[index]) && Boolean(next.pyqs) : false; next.completedAt = next.complete ? isoToday : null; chapterState[task.chapterId] = next; } save(); render(); }));
-  $$('[data-delete]').forEach(button => button.addEventListener('click', () => { const task = tasks.find(item => String(item.id) === String(button.dataset.delete)); if (!task || task.system) return; tasks = tasks.filter(item => String(item.id) !== String(task.id)); save(); render(); }));
+  $$('[data-delete]').forEach(button => button.addEventListener('click', () => {
+    const task = tasks.find(item => String(item.id) === String(button.dataset.delete));
+    if (!task || task.system) return;
+    const profile = profiles.find(item => item.id === activeProfileId);
+    if (profile) {
+      profile.deletedTaskIds = { ...(profile.deletedTaskIds || {}), [String(task.id)]: Date.now() };
+    }
+    tasks = tasks.filter(item => String(item.id) !== String(task.id));
+    save(); render(); toast('Task removed.');
+  }));
 }
 function renderSubjects() {
   $('#subjectGrid').innerHTML = ['Biology', 'Chemistry', 'Physics'].map(subject => { const percent = subjectPercent(subject); return `<div class="subject-card"><div class="subject-card-top"><span class="subject-name">${subject}</span><span class="subject-percent">${percent}%</span></div><div class="subject-bar"><i style="width:${percent}%"></i></div></div>`; }).join('');
@@ -527,21 +666,31 @@ function renderHeatmap() {
     minutesByDate[task.date] = (minutesByDate[task.date] || 0) + (Number(task.duration) || 0);
     blocksByDate[task.date] = (blocksByDate[task.date] || 0) + 1;
   });
-  const totalDays = 84; // 12 weeks
+  // Align grid so rows are always Mon (0) -> Sun (6) across 12 complete weeks
+  const todayDate = new Date(`${isoToday}T12:00:00`);
+  const mondayIdx = (todayDate.getDay() + 6) % 7;
+  const startDate = new Date(todayDate);
+  startDate.setDate(startDate.getDate() - (11 * 7 + mondayIdx));
+  const totalCells = 12 * 7;
   const cells = [];
   let activeDays = 0;
-  for (let offset = totalDays - 1; offset >= 0; offset--) {
-    const date = new Date(`${isoToday}T12:00:00`);
-    date.setDate(date.getDate() - offset);
+  for (let i = 0; i < totalCells; i++) {
+    const date = new Date(startDate);
+    date.setDate(startDate.getDate() + i);
     const iso = toIsoDate(date);
+    if (iso > isoToday) {
+      cells.push('<i class="hm-cell hm-0" style="opacity:.25;" aria-hidden="true"></i>');
+      continue;
+    }
     const mins = minutesByDate[iso] || 0;
     const blocks = blocksByDate[iso] || 0;
     if (blocks > 0) activeDays++;
     const level = mins >= 360 ? 4 : mins >= 180 ? 3 : mins >= 60 ? 2 : blocks > 0 ? 1 : 0;
     const label = `${formatDate(iso)} · ${mins ? formatDuration(mins) : '0m'} · ${blocks} block${blocks === 1 ? '' : 's'}`;
-    cells.push(`<i class="hm-cell hm-${level}${offset === 0 ? ' hm-today' : ''}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></i>`);
+    cells.push(`<i class="hm-cell hm-${level}${iso === isoToday ? ' hm-today' : ''}" title="${escapeHtml(label)}"></i>`);
   }
   grid.innerHTML = cells.join('');
+  grid.setAttribute('aria-label', `${activeDays} active study days over the last 12 weeks`);
   const summary = $('#heatmapSummary');
   if (summary) summary.textContent = `${activeDays} active day${activeDays === 1 ? '' : 's'}`;
 }
@@ -592,13 +741,19 @@ function renderMockTracker() {
     `<div class="mock-stat"><strong>${avg}/720</strong><span>Average</span></div>`,
     `<div class="mock-stat"><strong>${sorted.length}</strong><span>Tests logged</span></div>`
   ].join('');
-  // Minimal inline SVG sparkline / line chart
-  const w = 640, h = 130, padX = 28, padY = 18;
-  const minY = Math.max(0, Math.min(...totals, 180) - 40);
+  // Minimal inline SVG line chart (supports negative scores & proportional date spacing)
+  const w = 640, h = 150, padX = 36, padY = 20;
+  const minTotal = Math.min(...totals);
+  const minY = minTotal < 0 ? Math.max(-180, minTotal - 40) : Math.max(0, Math.min(minTotal, 180) - 40);
   const maxY = Math.min(720, Math.max(...totals, 600) + 40);
   const spanY = Math.max(60, maxY - minY);
+  const timestamps = sorted.map(m => new Date(`${m.date}T12:00:00`).getTime());
+  const minT = Math.min(...timestamps);
+  const maxT = Math.max(...timestamps);
+  const spanT = maxT - minT;
   const pts = sorted.map((m, i) => {
-    const x = sorted.length === 1 ? w / 2 : padX + (i / (sorted.length - 1)) * (w - padX * 2);
+    const xRatio = sorted.length === 1 ? 0.5 : (spanT > 0 ? (timestamps[i] - minT) / spanT : i / (sorted.length - 1));
+    const x = padX + xRatio * (w - padX * 2);
     const y = h - padY - ((totals[i] - minY) / spanY) * (h - padY * 2);
     return { x, y, total: totals[i], name: m.name, date: m.date };
   });
@@ -606,16 +761,21 @@ function renderMockTracker() {
   const gridLines = [0, 0.5, 1].map(t => {
     const val = Math.round(minY + t * spanY);
     const y = (h - padY - t * (h - padY * 2)).toFixed(1);
-    return `<line x1="${padX}" y1="${y}" x2="${w - padX}" y2="${y}" stroke="var(--line)" stroke-dasharray="3 3" /><text x="2" y="${Number(y) + 3}" fill="var(--muted)" font-size="9" font-family="Space Mono, monospace">${val}</text>`;
+    return `<line x1="${padX}" y1="${y}" x2="${w - padX}" y2="${y}" stroke="var(--line)" stroke-dasharray="3 3" /><text x="2" y="${Number(y) + 4}" fill="var(--muted)" font-size="11" font-family="Space Mono, monospace">${val}</text>`;
   }).join('');
-  const dots = pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="var(--ink)"><title>${escapeHtml(p.name)} (${formatDate(p.date)}): ${p.total}/720</title></circle>`).join('');
-  chartEl.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Mock test score trend">${gridLines}${pts.length > 1 ? `<path d="${pathD}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${dots}</svg>`;
+  const dots = pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="var(--ink)"><title>${escapeHtml(p.name)} (${formatDate(p.date)}): ${p.total}/720</title></circle>`).join('');
+  const dateFooter = `<div class="mock-chart-dates"><span>${formatDate(sorted[0].date)}</span>${sorted.length > 1 ? `<span>${formatDate(sorted[sorted.length - 1].date)}</span>` : ''}</div>`;
+  chartEl.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Mock test score trend from ${minY} to ${maxY}">${gridLines}${pts.length > 1 ? `<path d="${pathD}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${dots}</svg>${dateFooter}`;
   listEl.innerHTML = sorted.slice().reverse().map(mock => {
     const total = mockTotal(mock);
     return `<div class="mock-row"><div><strong>${escapeHtml(mock.name || 'Mock test')}</strong><small>${formatDate(mock.date || isoToday)}</small></div><span class="mock-breakdown">P ${mock.physics} · C ${mock.chemistry} · B ${mock.biology}</span><span class="mock-score-pill">${total}/720</span><button type="button" class="mock-delete" data-delete-mock="${escapeHtml(mock.id)}" aria-label="Delete ${escapeHtml(mock.name || 'mock test')}">×</button></div>`;
   }).join('');
   $$('[data-delete-mock]').forEach(btn => btn.addEventListener('click', () => {
     if (!confirm('Delete this mock test entry?')) return;
+    const profile = profiles.find(item => item.id === activeProfileId);
+    if (profile) {
+      profile.deletedMockIds = { ...(profile.deletedMockIds || {}), [String(btn.dataset.deleteMock)]: Date.now() };
+    }
     mockTests = mockTests.filter(item => String(item.id) !== String(btn.dataset.deleteMock));
     save(); renderMockTracker(); toast('Mock test deleted.');
   }));
@@ -647,7 +807,7 @@ function renderSyllabus() {
     const conf = state.confidence || '';
     const confBadge = conf && confLabels[conf] ? `<span class="confidence-badge conf-${conf}">${confLabels[conf]}</span>` : '';
     const confBtns = ['weak', 'review', 'solid'].map(level => `<button type="button" class="confidence-btn${conf === level ? ' is-active' : ''}" data-confidence-chapter="${chapter.id}" data-confidence-level="${level}">${confLabels[level]}</button>`).join('');
-    return `<details class="chapter-card ${state.complete ? 'is-complete' : ''}" data-chapter-card="${chapter.id}"><summary><span class="chapter-number">${String(index + 1).padStart(2, '0')}</span><span class="chapter-heading"><strong>${escapeHtml(chapter.title)}${confBadge}</strong><small>${chapter.class} · ${chapter.subject}</small></span><span class="chapter-meta">~${chapter.hours}h first pass<br>${topicCount}/${chapter.topics.length} · ${state.pyqs ? 'PYQs ✓' : 'PYQs —'}</span><span class="summary-mark">${state.complete ? '✓' : '+'}</span></summary><div class="chapter-body"><p class="chapter-time">Rough average: <strong>~${chapter.hours} focused hours</strong> for a first pass with notes and examples.</p><label class="chapter-complete"><input type="checkbox" data-chapter-complete="${chapter.id}" ${state.complete ? 'checked' : ''} /> Mark chapter complete</label><p class="topic-label">TOPICS</p><div class="topic-list">${chapter.topics.map((topic, topicIndex) => `<label class="topic-row"><input type="checkbox" data-topic-chapter="${chapter.id}" data-topic-index="${topicIndex}" ${state.topics?.[topicIndex] ? 'checked' : ''} /><span>${escapeHtml(topic)}</span></label>`).join('')}</div><label class="pyq-row"><input type="checkbox" data-pyq="${chapter.id}" ${state.pyqs ? 'checked' : ''} /><span>PYQs completed for this chapter</span></label><div class="confidence-row"><span>REVISION CONFIDENCE</span><div class="confidence-group">${confBtns}</div></div></div></details>`;
+    return `<details class="chapter-card ${state.complete ? 'is-complete' : ''}" data-chapter-card="${chapter.id}"><summary><span class="chapter-number">${String(index + 1).padStart(2, '0')}</span><span class="chapter-heading"><span class="chapter-heading-row"><strong>${escapeHtml(chapter.title)}</strong>${confBadge}</span><small>${chapter.class} · ${chapter.subject}</small></span><span class="chapter-meta">~${chapter.hours}h first pass<br>${topicCount}/${chapter.topics.length} · ${state.pyqs ? 'PYQs ✓' : 'PYQs —'}</span><span class="summary-mark">${state.complete ? '✓' : '+'}</span></summary><div class="chapter-body"><p class="chapter-time">Rough average: <strong>~${chapter.hours} focused hours</strong> for a first pass with notes and examples.</p><label class="chapter-complete"><input type="checkbox" data-chapter-complete="${chapter.id}" ${state.complete ? 'checked' : ''} /> Mark chapter complete</label><p class="topic-label">TOPICS</p><div class="topic-list">${chapter.topics.map((topic, topicIndex) => `<label class="topic-row"><input type="checkbox" data-topic-chapter="${chapter.id}" data-topic-index="${topicIndex}" ${state.topics?.[topicIndex] ? 'checked' : ''} /><span>${escapeHtml(topic)}</span></label>`).join('')}</div><label class="pyq-row"><input type="checkbox" data-pyq="${chapter.id}" ${state.pyqs ? 'checked' : ''} /><span>PYQs completed for this chapter</span></label><div class="confidence-row"><span>REVISION CONFIDENCE</span><div class="confidence-group">${confBtns}</div></div></div></details>`;
   }).join('') : '<div class="empty-state" style="grid-column:1 / -1;">No chapters match your current search or filters.</div>';
   $$('[data-chapter-card]').forEach(card => { if (openIds.has(card.dataset.chapterCard)) card.open = true; });
   $$('[data-chapter-complete]').forEach(input => input.addEventListener('change', () => { updateChapter(input.dataset.chapterComplete, { complete: input.checked }); }));
@@ -658,7 +818,7 @@ function renderSyllabus() {
     const level = btn.dataset.confidenceLevel;
     const prev = stateFor(id);
     const nextConf = prev.confidence === level ? '' : level;
-    chapterState[id] = { ...prev, confidence: nextConf };
+    chapterState[id] = { ...prev, confidence: nextConf, confidenceUpdatedAt: Date.now() };
     saveSyllabus();
     renderSyllabus();
     renderReadiness();
@@ -681,6 +841,17 @@ function updateChapter(id, patch) {
     }
   }
   chapterState[id] = next;
+  // Keep today's locked topic/PYQ tasks in sync with syllabus checklist toggles
+  tasks.forEach(task => {
+    if (!task.system || task.chapterId !== id) return;
+    if (next.complete) { task.done = true; return; }
+    if (task.date === isoToday && task.taskKind === 'topic' && task.topicIndex !== null && task.topicIndex !== undefined) {
+      task.done = Boolean(next.topics?.[task.topicIndex]);
+    }
+    if (task.date === isoToday && task.taskKind === 'pyq') {
+      task.done = Boolean(next.pyqs);
+    }
+  });
   saveSyllabus();
   render();
   const card = document.querySelector(`[data-chapter-card="${id}"]`);
@@ -702,6 +873,10 @@ function renderEstimate() {
     $('#estimateHeadline').textContent = 'Syllabus complete';
     $('#estimateCopy').textContent = `Every chapter is marked complete. Use the ${daysToExam()} days left until ${formatDate(examDate)} for revision, PYQs, and mock tests.`;
     if (noteEl) noteEl.textContent = 'First pass complete — focus on full-syllabus revision and mocks.';
+  } else if (targetIso <= isoToday) {
+    $('#estimateHeadline').textContent = `${info.capacity.toFixed(1)}h / day`;
+    $('#estimateCopy').textContent = `Target date (${targetLabel}) has ${targetIso === isoToday ? 'arrived' : 'passed'} with ${left} chapter${left === 1 ? '' : 's'} left. Update your target in Settings or finish the remaining route.`;
+    if (noteEl) noteEl.textContent = `${daysToExam()} days remain before ${formatDate(examDate)} for finishing, revision, PYQs, and mocks.`;
   } else if (planSettings.difficulty === 'automatic') {
     const chPerDay = info.studyDays ? (left / info.studyDays) : left;
     const capWarn = info.requiredHours > 16
@@ -823,7 +998,7 @@ function buildDailyRoute(list = orderedRemainingChapters(), budget = dailyCapaci
 }
 function renderDailyPlan() {
   const route = tasks.filter(task => task.date === isoToday && task.system);
-  $('#dailyPlan').innerHTML = route.length ? route.map((task, index) => `<div class="daily-block ${task.carried && !task.done ? 'daily-block-behind' : ''} ${task.taskKind === 'pyq' ? 'daily-pyq' : ''}"><span class="daily-block-index">${String(index + 1).padStart(2, '0')}</span><div><strong>${escapeHtml(task.title.replace(/^Finish /, ''))}</strong><small>${task.subject} · ${task.carried && !task.done ? 'carried forward — lacking behind' : task.taskKind === 'pyq' ? 'PYQs block' : 'subtopic block'}</small></div><time>${task.done ? 'Done' : formatDuration(task.duration)}</time></div>`).join('') : (remainingChapters().length ? '<div class="empty-state">The automatic route is being calculated.</div>' : '<div class="empty-state">All chapters are checked.</div>');
+  $('#dailyPlan').innerHTML = route.length ? route.map((task, index) => `<div class="daily-block ${task.carried && !task.done ? 'daily-block-behind' : ''} ${task.taskKind === 'pyq' ? 'daily-pyq' : ''}"><span class="daily-block-index">${String(index + 1).padStart(2, '0')}</span><div><strong>${escapeHtml(String(task.title || '').replace(/^Finish /, ''))}</strong><small>${escapeHtml(task.subject || '')} · ${task.carried && !task.done ? 'carried forward — lacking behind' : task.taskKind === 'pyq' ? 'PYQs block' : 'subtopic block'}</small></div><time>${task.done ? 'Done' : formatDuration(task.duration)}</time></div>`).join('') : (remainingChapters().length ? '<div class="empty-state">The automatic route is being calculated.</div>' : '<div class="empty-state">All chapters are checked.</div>');
 }
 function renderTodayTarget() {
   const route = tasks.filter(task => task.date === isoToday && task.system);
@@ -889,6 +1064,7 @@ function renderThreeDayRoute() {
         continue;
       }
       dayRestFlags[dayIndex] = false;
+      tasks = savedTasks.filter(task => !(task.system && task.date === isoToday));
       let route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
       const projectedDay = [];
       let usedMinutes = 0;
@@ -901,8 +1077,8 @@ function renderThreeDayRoute() {
           tasks.push({ system: true, date: isoToday, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, done: true });
           if (usedMinutes >= capacityMinutes) { exhaustedDay = true; break; }
         }
-        if (exhaustedDay) break;
-        const remainingBudgetHours = Math.max(0.5, (capacityMinutes - usedMinutes) / 60);
+        if (exhaustedDay || capacityMinutes - usedMinutes < 15) break;
+        const remainingBudgetHours = (capacityMinutes - usedMinutes) / 60;
         route = buildDailyRoute(orderedRemainingChapters(), remainingBudgetHours);
       }
       dayTasks.push(projectedDay);
@@ -1242,15 +1418,24 @@ $('#taskForm').addEventListener('submit', (event) => {
   tasks.push({ id: Date.now(), title, subject: $('#taskSubject').value, duration: Number($('#taskDuration').value), date: $('#taskDate').value, done: false, system: false });
   save(); $('#taskForm').reset(); $('#taskDialog').close(); render();
 });
+function toggleMobileMore(force) {
+  const sheet = $('#mobileMoreSheet');
+  const btn = $('#mobileMoreButton');
+  if (!sheet) return;
+  const show = typeof force === 'boolean' ? force : sheet.hidden;
+  sheet.hidden = !show;
+  btn?.setAttribute('aria-expanded', String(show));
+}
 function switchView(view, preserveScroll = true) {
   const valid = ['dashboard', 'plan', 'syllabus', 'progress', 'aspirants', 'notes'].includes(view) ? view : 'dashboard';
   const scrollY = window.scrollY;
+  toggleMobileMore(false);
   localStorage.setItem('pulseActiveView', valid);
   document.body.dataset.view = valid;
   $$('.nav-link, .mobile-nav-item[data-view]').forEach(nav => nav.classList.toggle('active', nav.dataset.view === valid));
   $$('.view').forEach(item => item.classList.toggle('active', item.id === `${valid}View`));
   if (valid === 'aspirants') refreshCloudProfiles();
-  if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, scrollY));
+  if (preserveScroll) requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: 'instant' }));
 }
 function applyActiveView() {
   switchView(localStorage.getItem('pulseActiveView') || 'dashboard', false);
@@ -1261,14 +1446,27 @@ $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', 
 $$('[data-syllabus-status]').forEach(button => button.addEventListener('click', () => { currentSyllabusStatus = button.dataset.syllabusStatus; $$('[data-syllabus-status]').forEach(chip => chip.classList.toggle('active', chip === button)); renderSyllabus(); }));
 $('#syllabusClassFilter')?.addEventListener('change', event => { currentSyllabusClass = event.target.value; renderSyllabus(); });
 $('#syllabusSearch')?.addEventListener('input', event => { currentSyllabusQuery = event.target.value; renderSyllabus(); });
-$('#mobileSettingsButton')?.addEventListener('click', openSettings);
+$('#mobileMoreButton')?.addEventListener('click', event => { event.stopPropagation(); toggleMobileMore(); });
+$('#mobileSettingsButton')?.addEventListener('click', () => { toggleMobileMore(false); openSettings(); });
+$('#mobileAudioButton')?.addEventListener('click', () => { toggleMobileMore(false); toggleSoundPopover(true); });
+$('#mobileLogoutButton')?.addEventListener('click', () => { toggleMobileMore(false); $('#logoutButton').click(); });
+document.addEventListener('click', event => {
+  const sheet = $('#mobileMoreSheet');
+  if (sheet && !sheet.hidden && !event.target.closest('#mobileMoreSheet') && !event.target.closest('#mobileMoreButton')) {
+    toggleMobileMore(false);
+  }
+});
 $('#notesSearch')?.addEventListener('input', event => { currentNotesQuery = event.target.value; renderNotes(); });
 $('#addUserButtonPage').addEventListener('click', addProfile);
 $('#authForm').addEventListener('submit', handleAuth);
 $('#authSwitch').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
 $('#logoutButton').addEventListener('click', async () => {
+  clearTimeout(saveTimer);
+  pendingSave = false;
+  resetTimer();
   ['#settingsDialog', '#noteDialog', '#taskDialog', '#mockDialog', '#commandDialog'].forEach(sel => { const dlg = $(sel); if (dlg?.open) dlg.close(); });
   toggleSoundPopover(false);
+  toggleMobileMore(false);
   if (calmMode !== 'off') setCalmMode('off');
   if (cloudEnabled && auth.currentUser) { try { await auth.signOut(); } catch (error) { console.warn('Sign out failed.', error); } }
   localStorage.removeItem('pulseAuthId');
@@ -1277,6 +1475,8 @@ $('#logoutButton').addEventListener('click', async () => {
 $('#refreshLeaderboardButton').addEventListener('click', () => refreshCloudProfiles());
 
 const baseDocTitle = 'Pulse Plan — NEET Study Planner';
+let timerEndAt = 0;
+let timerIsBreak = selectedTimerMinutes === 5;
 function updateTimer() {
   const minutes = Math.floor(timerSeconds / 60);
   const seconds = timerSeconds % 60;
@@ -1284,12 +1484,22 @@ function updateTimer() {
   $('#timerDisplay').textContent = formatted;
   document.title = timerRunning ? `${formatted} — Pulse Plan` : baseDocTitle;
 }
-function resetTimer() { clearInterval(timerInterval); timerRunning = false; timerSeconds = selectedTimerMinutes * 60; $('#timerButton').textContent = 'Start focus'; $('#timerStatus').textContent = 'Ready when you are.'; updateTimer(); }
+function resetTimer() {
+  clearInterval(timerInterval);
+  timerRunning = false;
+  timerEndAt = 0;
+  timerSeconds = selectedTimerMinutes * 60;
+  if (soundSyncTimer && calmMode !== 'off') { stopCalmAudio(); calmMode = 'off'; updateSoundButton(); }
+  $('#timerButton').textContent = 'Start focus';
+  $('#timerStatus').textContent = 'Ready when you are.';
+  updateTimer();
+}
 $('#timerButton').addEventListener('click', () => {
+  if (!timerRunning && timerSeconds <= 0) timerSeconds = selectedTimerMinutes * 60;
   timerRunning = !timerRunning;
   $('#timerButton').textContent = timerRunning ? 'Pause focus' : 'Resume focus';
-  $('#timerStatus').textContent = timerRunning ? 'Stay with it. You’re doing great.' : 'Paused for a moment.';
-  if (soundSyncTimer) {
+  $('#timerStatus').textContent = timerRunning ? (timerIsBreak ? 'Short break — rest your eyes.' : 'Stay with it. You’re doing great.') : 'Paused for a moment.';
+  if (soundSyncTimer && !timerIsBreak) {
     if (timerRunning && calmMode === 'off') {
       calmMode = localStorage.getItem('pulseLastCalmMode') || '432';
       startCalmAudio(calmMode);
@@ -1300,26 +1510,60 @@ $('#timerButton').addEventListener('click', () => {
       updateSoundButton();
     }
   }
-  if (timerRunning) timerInterval = setInterval(() => {
-    if (timerSeconds <= 0) {
-      clearInterval(timerInterval);
-      timerRunning = false;
-      $('#timerButton').textContent = 'Start focus';
-      $('#timerStatus').textContent = `${selectedTimerMinutes}-minute session logged. Take a short break!`;
-      tasks.push({ id: `focus-${Date.now()}`, title: `Focus session — ${selectedTimerMinutes} min`, subject: 'Focus', duration: selectedTimerMinutes, date: isoToday, done: true, system: false });
-      playCompletionChime();
-      toast(`${selectedTimerMinutes}m focus session logged.`);
-      if (soundSyncTimer && calmMode !== 'off') { stopCalmAudio(); calmMode = 'off'; updateSoundButton(); }
-      document.title = baseDocTitle;
-      save(); render(); return;
-    }
-    timerSeconds--; updateTimer();
-  }, 1000);
-  else { clearInterval(timerInterval); document.title = baseDocTitle; }
+  if (timerRunning) {
+    timerEndAt = Date.now() + timerSeconds * 1000;
+    timerInterval = setInterval(() => {
+      timerSeconds = Math.max(0, Math.ceil((timerEndAt - Date.now()) / 1000));
+      if (timerSeconds <= 0) {
+        clearInterval(timerInterval);
+        timerRunning = false;
+        timerEndAt = 0;
+        const finishedMinutes = selectedTimerMinutes;
+        const wasBreak = timerIsBreak;
+        timerSeconds = finishedMinutes * 60;
+        $('#timerButton').textContent = 'Start focus';
+        $('#timerStatus').textContent = wasBreak ? 'Break complete. Ready to focus.' : `${finishedMinutes}-minute session logged. Take a short break!`;
+        playCompletionChime();
+        if (!wasBreak) {
+          tasks.push({ id: `focus-${Date.now()}`, title: `Focus session — ${finishedMinutes} min`, subject: 'Focus', duration: finishedMinutes, date: isoToday, done: true, system: false });
+          toast(`${finishedMinutes}m focus session logged.`);
+          save(); render();
+        } else {
+          toast('Break complete — ready for focus.');
+        }
+        if (soundSyncTimer && calmMode !== 'off') { stopCalmAudio(); calmMode = 'off'; updateSoundButton(); }
+        document.title = baseDocTitle;
+        updateTimer();
+        return;
+      }
+      updateTimer();
+    }, 500);
+  } else {
+    clearInterval(timerInterval);
+    timerEndAt = 0;
+    document.title = baseDocTitle;
+  }
 });
 $('#resetTimerButton').addEventListener('click', resetTimer);
-$$('.preset').forEach(preset => preset.addEventListener('click', () => { $$('.preset').forEach(item => item.classList.remove('active')); preset.classList.add('active'); selectedTimerMinutes = Number(preset.dataset.minutes); localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes)); $('#customTimerMinutes').value = ''; resetTimer(); }));
-$('#applyTimerButton').addEventListener('click', () => { const minutes = Number($('#customTimerMinutes').value); if (!minutes || minutes < 1 || minutes > 180) return; selectedTimerMinutes = Math.round(minutes); localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes)); $$('.preset').forEach(item => item.classList.remove('active')); resetTimer(); $('#timerStatus').textContent = `${selectedTimerMinutes}-minute focus ready.`; });
+$$('.preset').forEach(preset => preset.addEventListener('click', () => {
+  $$('.preset').forEach(item => item.classList.remove('active'));
+  preset.classList.add('active');
+  selectedTimerMinutes = Number(preset.dataset.minutes);
+  timerIsBreak = /break/i.test(preset.textContent || '');
+  localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes));
+  $('#customTimerMinutes').value = '';
+  resetTimer();
+}));
+$('#applyTimerButton').addEventListener('click', () => {
+  const minutes = Number($('#customTimerMinutes').value);
+  if (!minutes || minutes < 1 || minutes > 180) { toast('Enter a timer between 1 and 180 min.'); return; }
+  selectedTimerMinutes = Math.round(minutes);
+  timerIsBreak = false;
+  localStorage.setItem('pulseTimerMinutes', String(selectedTimerMinutes));
+  $$('.preset').forEach(item => item.classList.remove('active'));
+  resetTimer();
+  $('#timerStatus').textContent = `${selectedTimerMinutes}-minute focus ready.`;
+});
 
 function updateCountdown() { const target = new Date(`${examDate}T14:00:00`).getTime(); const remaining = Math.max(0, target - Date.now()); const days = Math.floor(remaining / 86400000); const hours = Math.floor((remaining % 86400000) / 3600000); const minutes = Math.floor((remaining % 3600000) / 60000); const seconds = Math.floor((remaining % 60000) / 1000); $('#daysLeft').textContent = days; setCountdownUnit('#hoursLeft', String(hours).padStart(2, '0')); setCountdownUnit('#minutesLeft', String(minutes).padStart(2, '0')); setCountdownUnit('#secondsLeft', String(seconds).padStart(2, '0')); }
 function setCountdownUnit(selector, value) { const element = $(selector); if (element.textContent === value) return; element.textContent = value; element.classList.remove('is-ticking'); void element.offsetWidth; element.classList.add('is-ticking'); }
@@ -1339,7 +1583,22 @@ $('#addDailyPlanButton').addEventListener('click', () => {
   clearTimeout(refreshBtnTimer);
   refreshBtnTimer = setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 2200);
 });
-$('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspirant’s tasks, chapter checklist, goals, and progress?')) { tasks = []; chapterState = {}; scheduleStartedAt = isoToday; persistProfiles(); render(); } });
+$('#resetButton').addEventListener('click', () => {
+  if (!confirm('Reset this aspirant’s tasks, chapter checklist, mock tests, and progress?')) return;
+  const profile = profiles.find(item => item.id === activeProfileId);
+  if (profile) {
+    const now = Date.now();
+    const dt = { ...(profile.deletedTaskIds || {}) };
+    tasks.forEach(t => { if (!t.system) dt[String(t.id)] = now; });
+    const dm = { ...(profile.deletedMockIds || {}) };
+    mockTests.forEach(m => { dm[String(m.id)] = now; });
+    profile.deletedTaskIds = dt;
+    profile.deletedMockIds = dm;
+    profile.routeReplanAt = now;
+  }
+  tasks = []; chapterState = {}; mockTests = []; scheduleStartedAt = isoToday;
+  persistProfiles(); render(); toast('Aspirant data reset.');
+});
 function applyTheme() {
   const hour = new Date().getHours();
   const autoDark = hour >= 17 || hour < 5;
@@ -1416,6 +1675,7 @@ let calmRunId = 0;
 function toast(message, duration = 2600) {
   const stack = $('#toastStack');
   if (!stack || !message) return;
+  while (stack.children.length >= 3) stack.firstChild.remove();
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;
@@ -1472,8 +1732,10 @@ function updateNoiseLayer() {
   }
 }
 function playCompletionChime() {
+  if (calmVolume <= 0) return;
   const ctx = ensureCalmBus();
   if (!ctx) return;
+  const scale = calmVolume / 100;
   const now = ctx.currentTime;
   [432, 648, 864].forEach((freq, idx) => {
     const osc = ctx.createOscillator();
@@ -1481,7 +1743,7 @@ function playCompletionChime() {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, now + idx * 0.09);
     gain.gain.setValueAtTime(0.0001, now + idx * 0.09);
-    gain.gain.linearRampToValueAtTime(0.065 / (idx + 1), now + idx * 0.09 + 0.03);
+    gain.gain.linearRampToValueAtTime((0.065 * scale) / (idx + 1), now + idx * 0.09 + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.09 + 2.6);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -1753,33 +2015,57 @@ $('#sidebarToggle').addEventListener('click', () => {
 setInterval(() => { applyTheme(); updateGreeting(); }, 60000);
 
 const allowedNoteTags = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'PRE', 'CODE', 'A', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
-const allowedNoteStyles = ['text-align', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'color', 'background-color', 'margin-left', 'padding-left'];
+const dropNoteTags = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META']);
+const allowedNoteStyles = ['text-align', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'margin-left', 'padding-left'];
 function sanitizeNoteHtml(html) {
   const parsed = new DOMParser().parseFromString(`<div>${String(html || '')}</div>`, 'text/html');
   const root = parsed.body.firstChild;
   function clean(node) {
-    [...node.childNodes].forEach(child => {
+    let child = node.firstChild;
+    while (child) {
+      const next = child.nextSibling;
       if (child.nodeType === Node.ELEMENT_NODE) {
-        if (!allowedNoteTags.has(child.tagName)) { child.replaceWith(...child.childNodes); return; }
+        if (dropNoteTags.has(child.tagName)) {
+          child.remove();
+          child = next;
+          continue;
+        }
+        if (!allowedNoteTags.has(child.tagName)) {
+          const firstPromoted = child.firstChild;
+          child.replaceWith(...child.childNodes);
+          child = firstPromoted || next;
+          continue;
+        }
         [...child.attributes].forEach(attribute => {
           const name = attribute.name.toLowerCase();
           if (name === 'style') {
-            const kept = attribute.value.split(';').map(rule => rule.trim()).filter(rule => allowedNoteStyles.some(property => rule.toLowerCase().startsWith(`${property}:`)));
+            const kept = attribute.value.split(';').map(rule => rule.trim()).filter(rule => {
+              const colon = rule.indexOf(':');
+              if (colon <= 0) return false;
+              const prop = rule.slice(0, colon).trim().toLowerCase();
+              return allowedNoteStyles.includes(prop);
+            });
             if (kept.length) child.setAttribute('style', kept.join('; ')); else child.removeAttribute('style');
-          } else if (name === 'href' && child.tagName === 'A' && /^https?:\/\//i.test(attribute.value)) {
-            child.setAttribute('href', attribute.value);
+          } else if (name === 'href' && child.tagName === 'A' && /^https?:\/\//i.test(attribute.value.trim())) {
+            child.setAttribute('href', attribute.value.trim());
             child.setAttribute('target', '_blank');
             child.setAttribute('rel', 'noreferrer');
           } else child.removeAttribute(attribute.name);
         });
         clean(child);
-      } else if (child.nodeType !== Node.TEXT_NODE) child.remove();
-    });
+      } else if (child.nodeType !== Node.TEXT_NODE) {
+        child.remove();
+      }
+      child = next;
+    }
   }
   clean(root);
   return root.innerHTML;
 }
-function notePlainText(html) { const holder = document.createElement('div'); holder.innerHTML = html || ''; return holder.textContent || ''; }
+function notePlainText(html) {
+  const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  return parsed.body?.textContent || '';
+}
 function noteStatus(message) { $('#noteStatus').textContent = message; }
 function updateNoteWordCount() {
   const el = $('#noteWordCount');
@@ -1802,6 +2088,7 @@ function renderNotes() {
   $('#notesList').innerHTML = sorted.length ? sorted.map(note => `<button type="button" class="note-card" data-note="${escapeHtml(note.id)}" aria-label="Open note: ${escapeHtml(note.title || 'Untitled note')}"><strong>${escapeHtml(note.title || 'Untitled note')}</strong><small>${escapeHtml(note.author || 'Aspirant')} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small><span class="note-preview">${escapeHtml(notePlainText(note.html).slice(0, 140))}</span></button>`).join('') : `<div class="empty-state">${query ? 'No notes match your search.' : 'No shared notes yet. Start one.'}</div>`;
   $$('[data-note]').forEach(card => card.addEventListener('click', () => openNote(card.dataset.note)));
 }
+let noteDirty = false;
 function openNote(id) {
   const note = notes.find(item => item.id === id);
   if (!note) return;
@@ -1811,6 +2098,7 @@ function openNote(id) {
   $('#noteMeta').textContent = `${note.author || 'Shared'} · ${new Date(note.updatedAt || Date.now()).toLocaleDateString('en-IN')}`;
   $('#noteDialogTitle').textContent = 'Edit note';
   noteStatus('');
+  noteDirty = false;
   updateNoteWordCount();
   if (!$('#noteDialog').open) $('#noteDialog').showModal();
 }
@@ -1820,7 +2108,13 @@ function resetNoteEditor() {
   $('#noteEditor').innerHTML = '';
   $('#noteMeta').textContent = '';
   noteStatus('');
+  noteDirty = false;
   updateNoteWordCount();
+}
+function closeNoteDialogSafely() {
+  if (noteDirty && !confirm('Close without saving your note changes?')) return;
+  noteDirty = false;
+  if ($('#noteDialog').open) $('#noteDialog').close();
 }
 function newNote() {
   resetNoteEditor();
@@ -1829,40 +2123,62 @@ function newNote() {
   if (!$('#noteDialog').open) $('#noteDialog').showModal();
   $('#noteTitle').focus();
 }
+function persistNotesPendingShare() {
+  safeSetStorage('pulseNotesPendingShare', JSON.stringify(notesPendingShare));
+}
 async function saveNote() {
   const title = $('#noteTitle').value.trim() || 'Untitled note';
   const html = sanitizeNoteHtml($('#noteEditor').innerHTML);
   if (!notePlainText(html).trim()) { noteStatus('Write something before saving.'); return; }
   const id = activeNoteId || `note-${Date.now()}`;
   const note = { id, title, html, author: profiles.find(item => item.id === activeProfileId)?.name || 'Aspirant', authorId: auth?.currentUser?.uid || null, updatedAt: Date.now() };
+  let shared = false;
   if (cloudEnabled) {
-    try { await db.collection('notes').doc(id).set(note); notesPendingShare = notesPendingShare.filter(item => item !== id); noteStatus('Saved and shared.'); }
-    catch (error) { console.warn('Notes save failed.', error); if (!notesPendingShare.includes(id)) notesPendingShare.push(id); noteStatus('Saved here — will retry sharing.'); }
+    try {
+      await db.collection('notes').doc(id).set(note);
+      notesPendingShare = notesPendingShare.filter(item => item !== id);
+      persistNotesPendingShare();
+      shared = true;
+      noteStatus('Saved and shared.');
+    } catch (error) {
+      console.warn('Notes save failed.', error);
+      if (!notesPendingShare.includes(id)) notesPendingShare.push(id);
+      persistNotesPendingShare();
+      noteStatus('Saved here — will retry sharing.');
+    }
   } else noteStatus('Saved in this browser.');
   const index = notes.findIndex(item => item.id === id);
   if (index >= 0) notes[index] = note; else notes.push(note);
   activeNoteId = id;
-  localStorage.setItem('pulseNotes', JSON.stringify(notes));
+  noteDirty = false;
+  safeSetStorage('pulseNotes', JSON.stringify(notes));
   renderNotes();
+  toast(cloudEnabled ? (shared ? 'Note saved & shared.' : 'Note saved offline — will sync.') : 'Note saved.');
   if ($('#noteDialog').open) $('#noteDialog').close();
 }
 async function deleteNote() {
   if (!activeNoteId) { noteStatus('Open a note first.'); return; }
   if (!confirm('Delete this note for everyone?')) return;
+  const targetId = activeNoteId;
   if (cloudEnabled) {
-    try { await db.collection('notes').doc(activeNoteId).delete(); }
+    try { await db.collection('notes').doc(targetId).delete(); }
     catch (error) { console.warn('Note delete failed.', error); noteStatus('Could not delete the shared note. Try again.'); return; }
   }
-  notes = notes.filter(item => item.id !== activeNoteId);
+  notesPendingShare = notesPendingShare.filter(item => item !== targetId);
+  persistNotesPendingShare();
+  notes = notes.filter(item => item.id !== targetId);
   activeNoteId = null;
-  localStorage.setItem('pulseNotes', JSON.stringify(notes));
+  noteDirty = false;
+  safeSetStorage('pulseNotes', JSON.stringify(notes));
   resetNoteEditor();
   renderNotes();
+  toast('Note deleted.');
   if ($('#noteDialog').open) $('#noteDialog').close();
 }
-let notesMigrated = false;
-let notesPendingShare = [];
+const storedPendingNotes = safeJsonParse('pulseNotesPendingShare', []);
+let notesPendingShare = Array.isArray(storedPendingNotes) ? storedPendingNotes.map(String) : [];
 let notesListenerUid = null;
+let notesSnapshotSeq = 0;
 function watchNotes() {
   if (!cloudEnabled) return;
   const uid = auth?.currentUser?.uid || null;
@@ -1870,30 +2186,41 @@ function watchNotes() {
   if (notesUnsub) notesUnsub();
   notesListenerUid = uid;
   notesUnsub = db.collection('notes').onSnapshot(async snapshot => {
+    const seq = ++notesSnapshotSeq;
     const remote = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-    if (!notesMigrated) {
-      notesMigrated = true;
-      notesPendingShare = notes.filter(note => !remote.some(item => item.id === note.id)).map(note => note.id);
-    }
     const merged = remote.slice();
     for (const id of notesPendingShare.slice()) {
       const local = notes.find(note => note.id === id);
-      if (!local || merged.some(note => note.id === id)) { notesPendingShare = notesPendingShare.filter(item => item !== id); continue; }
+      if (!local || merged.some(note => note.id === id)) {
+        notesPendingShare = notesPendingShare.filter(item => item !== id);
+        persistNotesPendingShare();
+        continue;
+      }
       try {
         await db.collection('notes').doc(id).set(local);
         notesPendingShare = notesPendingShare.filter(item => item !== id);
+        persistNotesPendingShare();
       } catch (error) { console.warn('Could not share a saved note yet; retrying on next update.', error); }
       merged.push(local);
     }
+    if (seq !== notesSnapshotSeq) return; // Discard stale snapshot
     notes = merged;
-    localStorage.setItem('pulseNotes', JSON.stringify(notes));
+    safeSetStorage('pulseNotes', JSON.stringify(notes));
     renderNotes();
-    if (activeNoteId && !notes.some(item => item.id === activeNoteId)) resetNoteEditor();
+    if (activeNoteId && !notes.some(item => item.id === activeNoteId)) {
+      if (noteDirty) toast('This note was deleted elsewhere — save to keep a copy.');
+      else resetNoteEditor();
+    }
   }, error => console.warn('Shared notes unavailable.', error));
 }
 $('#newNoteButton').addEventListener('click', newNote);
-$('#closeNoteDialog').addEventListener('click', () => $('#noteDialog').close());
-$('#closeNoteButton').addEventListener('click', () => $('#noteDialog').close());
+$('#closeNoteDialog').addEventListener('click', closeNoteDialogSafely);
+$('#closeNoteButton').addEventListener('click', closeNoteDialogSafely);
+$('#noteDialog').addEventListener('cancel', event => {
+  if (noteDirty && !confirm('Close without saving your note changes?')) event.preventDefault();
+  else noteDirty = false;
+});
+$('#noteTitle').addEventListener('input', () => { noteDirty = true; });
 $('#saveNoteButton').addEventListener('click', saveNote);
 $('#deleteNoteButton').addEventListener('click', deleteNote);
 $('#copyNoteButton')?.addEventListener('click', async () => {
@@ -1902,7 +2229,7 @@ $('#copyNoteButton')?.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(text); toast('Note text copied.'); }
   catch (error) { noteStatus('Copy unavailable in this browser.'); }
 });
-$('#noteEditor').addEventListener('input', updateNoteWordCount);
+$('#noteEditor').addEventListener('input', () => { noteDirty = true; updateNoteWordCount(); });
 $('#noteEditor').addEventListener('paste', event => {
   const html = event.clipboardData?.getData('text/html');
   if (!html) return;
@@ -1973,6 +2300,11 @@ $('#saveSettingsButton').addEventListener('click', () => {
     if (targetInput) targetInput.focus();
     return;
   }
+  if (nextTarget > examDate) {
+    $('#settingsNote').textContent = `Target must be on or before exam date (${formatDate(examDate)}).`;
+    if (targetInput) targetInput.focus();
+    return;
+  }
   const hasPendingCarryover = tasks.some(task => task.system && task.date === isoToday && task.carried && !task.done);
   planSettings = {
     hours: difficulty === 'custom' ? hours : 0,
@@ -1981,6 +2313,8 @@ $('#saveSettingsButton').addEventListener('click', () => {
     focus: $('#settingFocus').value || 'balanced',
     syllabusTargetDate: nextTarget
   };
+  const activeProf = profiles.find(item => item.id === activeProfileId);
+  if (activeProf) activeProf.settingsUpdatedAt = Date.now();
   refreshAutomaticRoute();
   render();
   const cap = dailyCapacityHours();
@@ -2005,11 +2339,15 @@ $('#importFile').addEventListener('change', async (event) => {
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.tasks) || !data.chapterState || typeof data.chapterState !== 'object') throw new Error('Invalid backup');
-    tasks = data.tasks;
+    tasks = data.tasks.filter(item => item && typeof item === 'object' && item.id !== undefined && isValidIsoDate(item.date));
     chapterState = data.chapterState;
-    if (Array.isArray(data.mockTests)) mockTests = data.mockTests;
-    scheduleStartedAt = data.scheduleStartedAt || isoToday;
+    mockTests = Array.isArray(data.mockTests)
+      ? data.mockTests.filter(item => item && typeof item === 'object' && item.id !== undefined && isValidIsoDate(item.date))
+      : [];
+    scheduleStartedAt = isValidIsoDate(data.scheduleStartedAt) ? data.scheduleStartedAt : isoToday;
     planSettings = settingsFor({ settings: data.settings });
+    const activeProf = profiles.find(item => item.id === activeProfileId);
+    if (activeProf) { activeProf.settingsUpdatedAt = Date.now(); activeProf.routeReplanAt = Date.now(); }
     syncSettingsForm();
     save(); render();
     $('#settingsNote').textContent = 'Backup restored.';
@@ -2021,9 +2359,11 @@ $('#changeSecretButton').addEventListener('click', async () => {
   const profile = profiles.find(item => item.id === activeProfileId);
   const next = prompt('Enter your new secret:')?.trim();
   if (!next || !profile) return;
+  let emailUpdated = false;
   try {
     if (cloudEnabled && auth.currentUser) {
       await auth.currentUser.updateEmail(authEmail(profile.name, next));
+      emailUpdated = true;
       await auth.currentUser.updatePassword(authPassword(profile.name, next));
     } else {
       profile.secret = next;
@@ -2031,8 +2371,13 @@ $('#changeSecretButton').addEventListener('click', async () => {
     profile.secretHash = secretHash(next);
     save();
     $('#settingsNote').textContent = 'Secret updated. Log in with it next time.';
+    toast('Secret updated.');
   } catch (error) {
     console.warn('Secret change failed.', error);
+    if (emailUpdated && auth?.currentUser) {
+      $('#settingsNote').textContent = 'Warning: email updated but password update failed. Keep this tab open and try again.';
+      return;
+    }
     const messages = {
       'auth/requires-recent-login': 'Log out and back in first, then try again.',
       'auth/operation-not-allowed': 'Email updates are restricted in Firebase Auth settings.'
@@ -2043,14 +2388,20 @@ $('#changeSecretButton').addEventListener('click', async () => {
 $('#deleteAccountButton').addEventListener('click', async () => {
   if (!confirm('Delete this aspirant’s account and all of its progress? This cannot be undone.')) return;
   try {
+    clearTimeout(saveTimer);
+    pendingSave = false;
+    resetTimer();
+    if (calmMode !== 'off') setCalmMode('off');
+    const deletedId = activeProfileId;
     if (cloudEnabled && auth.currentUser) {
       const uid = auth.currentUser.uid;
       await db.collection('aspirants').doc(uid).delete();
       await auth.currentUser.delete().catch(error => console.warn('Auth account removal failed.', error));
     }
-    profiles = profiles.filter(item => item.id !== activeProfileId);
-    tasks = []; chapterState = {};
-    localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
+    markProfileDirty(deletedId, false);
+    profiles = profiles.filter(item => item.id !== deletedId);
+    tasks = []; chapterState = {}; mockTests = [];
+    safeSetStorage('pulseProfiles', JSON.stringify(profiles));
     localStorage.removeItem('pulseAuthId');
     localStorage.removeItem('pulseActiveProfile');
     $('#settingsDialog').close();
@@ -2082,6 +2433,7 @@ async function migrateLegacyAccounts(localProfiles) {
       secretHash: secretHash(profile.secret),
       tasks: Array.isArray(profile.tasks) ? profile.tasks : [],
       chapterState: profile.chapterState || {},
+      mockTests: Array.isArray(profile.mockTests) ? profile.mockTests : [],
       settings: settingsFor(profile),
       scheduleStartedAt: profile.scheduleStartedAt || isoToday,
       rev: 0,
@@ -2118,19 +2470,32 @@ async function initApp() {
       setSyncStatus('synced');
     } catch (error) { console.warn('Using saved local profiles.', error); setSyncStatus('offline'); }
   } else setSyncStatus('local');
+  const dirtyIds = loadDirtyIds();
   let targetId = firebaseUser ? firebaseUser.uid : localStorage.getItem('pulseAuthId');
   let savedAuthProfile = profiles.find(profile => profile.id === targetId);
+  if (savedAuthProfile && dirtyIds.has(String(targetId))) {
+    const localMatch = localProfiles.find(profile => profile.id === targetId);
+    if (localMatch) {
+      const resolved = mergeProfiles(localMatch, savedAuthProfile);
+      Object.assign(savedAuthProfile, resolved);
+      pendingSave = true;
+    }
+  }
   if (!savedAuthProfile) {
     const remembered = localProfiles.find(profile => profile.id === targetId);
     if (remembered) { profiles.push(remembered); savedAuthProfile = remembered; }
   }
   if (firebaseUser && !savedAuthProfile) {
-    savedAuthProfile = { id: firebaseUser.uid, name: 'Aspirant', tasks: [], chapterState: {}, settings: settingsFor(null), scheduleStartedAt: isoToday, rev: 0, secretHash: '' };
+    savedAuthProfile = { id: firebaseUser.uid, name: 'Aspirant', tasks: [], chapterState: {}, mockTests: [], settings: settingsFor(null), scheduleStartedAt: isoToday, rev: 0, secretHash: firebaseUser.uid };
     profiles.push(savedAuthProfile);
     await db.collection('aspirants').doc(firebaseUser.uid).set({ ...savedAuthProfile, updatedAt: Date.now() }).catch(() => {});
   }
-  if (savedAuthProfile) { activeProfileId = savedAuthProfile.id; loadProfile(); document.body.classList.remove('auth-locked'); }
-  else { showAuth(cloudEnabled ? 'login' : hasRegisteredProfile() ? 'login' : 'register'); }
+  if (savedAuthProfile) {
+    activeProfileId = savedAuthProfile.id;
+    loadProfile();
+    document.body.classList.remove('auth-locked');
+    if (pendingSave && cloudEnabled) flushCloudSave(activeProfileId);
+  } else { showAuth(cloudEnabled ? 'login' : hasRegisteredProfile() ? 'login' : 'register'); }
   applyTheme();
   applySidebar();
   applyActiveView();
@@ -2148,9 +2513,10 @@ function openMockDialog() {
   $('#mockName').focus();
 }
 function updateMockPreview() {
-  const p = Number($('#mockPhysics')?.value) || 0;
-  const c = Number($('#mockChemistry')?.value) || 0;
-  const b = Number($('#mockBiology')?.value) || 0;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
+  const p = clamp($('#mockPhysics')?.value, -45, 180);
+  const c = clamp($('#mockChemistry')?.value, -45, 180);
+  const b = clamp($('#mockBiology')?.value, -90, 360);
   const el = $('#mockTotalPreview');
   if (el) el.textContent = `${p + c + b} / 720`;
 }
@@ -2234,10 +2600,13 @@ function renderCommandList() {
   if (!commandItems.length) { list.innerHTML = '<div class="empty-state" style="padding:24px;">No matching actions or chapters.</div>'; return; }
   let lastGroup = '';
   list.innerHTML = commandItems.map((item, idx) => {
-    const header = item.group !== lastGroup ? `<div class="command-group">${escapeHtml(item.group)}</div>` : '';
+    const header = item.group !== lastGroup ? `<div class="command-group" role="presentation">${escapeHtml(item.group)}</div>` : '';
     lastGroup = item.group;
-    return `${header}<button type="button" class="command-item${idx === commandActiveIdx ? ' is-active' : ''}" role="option" aria-selected="${idx === commandActiveIdx}" data-cmd-idx="${idx}"><span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.hint)}</small></button>`;
+    return `${header}<button type="button" id="cmd-opt-${idx}" class="command-item${idx === commandActiveIdx ? ' is-active' : ''}" role="option" aria-selected="${idx === commandActiveIdx}" data-cmd-idx="${idx}"><span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.hint)}</small></button>`;
   }).join('');
+  $('#commandInput')?.setAttribute('aria-activedescendant', `cmd-opt-${commandActiveIdx}`);
+  const activeEl = list.querySelector('.command-item.is-active');
+  if (activeEl && typeof activeEl.scrollIntoView === 'function') activeEl.scrollIntoView({ block: 'nearest' });
   $$('[data-cmd-idx]').forEach(btn => btn.addEventListener('click', () => runCommandItem(Number(btn.dataset.cmdIdx))));
 }
 function runCommandItem(idx) {
@@ -2248,6 +2617,8 @@ function runCommandItem(idx) {
 }
 function openCommandPalette() {
   if (document.body.classList.contains('auth-locked')) return;
+  toggleSoundPopover(false);
+  toggleMobileMore(false);
   const dialog = $('#commandDialog');
   if (!dialog) return;
   commandActiveIdx = 0;
@@ -2256,6 +2627,16 @@ function openCommandPalette() {
   if (!dialog.open) dialog.showModal();
   $('#commandInput').focus();
 }
+// Backdrop click-to-close on all dialogs (safe for noteDialog via closeNoteDialogSafely)
+['#taskDialog', '#settingsDialog', '#mockDialog', '#commandDialog', '#noteDialog'].forEach(sel => {
+  const dlg = $(sel);
+  if (!dlg) return;
+  dlg.addEventListener('click', event => {
+    if (event.target !== dlg) return;
+    if (sel === '#noteDialog') closeNoteDialogSafely();
+    else dlg.close();
+  });
+});
 $('#commandButton')?.addEventListener('click', openCommandPalette);
 $('#closeCommandDialog')?.addEventListener('click', () => $('#commandDialog')?.close());
 $('#commandInput')?.addEventListener('input', () => { commandActiveIdx = 0; renderCommandList(); });
@@ -2303,6 +2684,9 @@ if (cloudEnabled) auth.onAuthStateChanged(user => {
   render();
   refreshCloudProfiles();
 });
-setInterval(updateCountdown, 1000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { checkForNewDay(); updateCountdown(); refreshCloudProfiles(); }
+});
+setInterval(() => { if (!document.hidden) updateCountdown(); }, 1000);
 setInterval(checkForNewDay, 30000);
 setInterval(refreshCloudProfiles, 20000);
