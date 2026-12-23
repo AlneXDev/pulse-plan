@@ -1,7 +1,7 @@
 const defaultExamDate = '2027-05-02';
 const defaultSyllabusTargetDate = '2027-02-01';
 const syllabusVersion = 'chapters-v2';
-const scheduleVersion = 7;
+const scheduleVersion = 8;
 const chapters = [
   { id: 'phy-01', subject: 'Physics', class: 'Class 11', title: 'Units and Measurements', topics: ['Units, dimensions and dimensional analysis', 'Significant figures and errors', 'Measurements and instruments'] },
   { id: 'phy-02', subject: 'Physics', class: 'Class 11', title: 'Motion in a Straight Line', topics: ['Position, path length and displacement', 'Velocity, acceleration and graphs', 'Equations of uniformly accelerated motion'] },
@@ -517,11 +517,12 @@ function renderEstimate() {
     $('#estimateCopy').textContent = `Every chapter is marked complete. Use the ${daysToExam()} days left until ${formatDate(examDate)} for revision, PYQs, and mock tests.`;
     if (noteEl) noteEl.textContent = 'First pass complete — focus on full-syllabus revision and mocks.';
   } else if (planSettings.difficulty === 'automatic') {
+    const chPerDay = info.studyDays ? (left / info.studyDays) : left;
     const capWarn = info.requiredHours > 16
       ? ` Needed pace (${info.requiredHours.toFixed(1)}h/study day) exceeds 16h — capped at 16h/day.`
       : '';
     $('#estimateHeadline').textContent = `${info.capacity.toFixed(1)}h / day`;
-    $('#estimateCopy').textContent = `Target finish: ${targetLabel} (${info.studyDays} study day${info.studyDays === 1 ? '' : 's'} left for your remaining syllabus).${capWarn}`;
+    $('#estimateCopy').textContent = `Target finish: ${targetLabel} (${info.studyDays} study day${info.studyDays === 1 ? '' : 's'} · ~${chPerDay.toFixed(1)} ch/day with PYQs for your remaining syllabus).${capWarn}`;
     if (noteEl) noteEl.textContent = revDays > 0
       ? `Finishing by ${targetLabel} leaves ${revDays} days before ${formatDate(examDate)} for revision, PYQs, and mocks.`
       : 'Rough hours cover remaining unchecked subtopics and chapter PYQ blocks.';
@@ -852,11 +853,16 @@ function orderedRemainingChapters() {
     subjectOrder = [order[offset], order[(offset + 1) % 3], order[(offset + 2) % 3]];
   }
   const subjectRank = subject => subjectOrder.indexOf(subject);
-  return remainingChapters().slice().sort((a, b) =>
-    (activeChapterIds.has(b.id) ? 1 : 0) - (activeChapterIds.has(a.id) ? 1 : 0) ||
-    subjectRank(a.subject) - subjectRank(b.subject) ||
-    (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0) ||
-    chapters.indexOf(a) - chapters.indexOf(b));
+  return remainingChapters().slice().sort((a, b) => {
+    const activeDiff = (activeChapterIds.has(b.id) ? 1 : 0) - (activeChapterIds.has(a.id) ? 1 : 0);
+    if (activeDiff) return activeDiff;
+    const startedDiff = (chapterStarted(b) ? 1 : 0) - (chapterStarted(a) ? 1 : 0);
+    // When starting fresh (no chapter yet today), never skip an already-started unfinished chapter.
+    if (!lastTodayChapter && startedDiff) return startedDiff;
+    return subjectRank(a.subject) - subjectRank(b.subject) ||
+      startedDiff ||
+      chapters.indexOf(a) - chapters.indexOf(b);
+  });
 }
 function automaticMonthlyTarget() {
   const list = orderedRemainingChapters();
