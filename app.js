@@ -1121,30 +1121,40 @@ $('#themeButton').addEventListener('click', () => {
 const calmAudioModes = {
   off: { label: 'Off' },
   '432': {
-    label: '432 Hz · calm ambient',
-    // Concert A4 = 432 Hz; serene Am7 -> Fmaj7 -> Cmaj7 -> G6
+    label: '432 Hz · calm focus',
     refHz: 432,
-    refSemi: 0, // A4
-    chords: [
-      { pad: [-12, -5], melody: [-5, 0, 3, 7, 10, 12] },   // Am7
-      { pad: [-16, -9], melody: [-4, 0, 3, 5, 8, 12] },    // Fmaj7
-      { pad: [-9, -2], melody: [-2, 3, 7, 10, 12, 15] },   // Cmaj7
-      { pad: [-14, -7], melody: [-2, 2, 5, 7, 10, 14] }    // G6
-    ],
-    cutoff: 1450
+    refSemi: 0, // A4 = 432 Hz
+    bpm: 54,
+    cutoff: 820,
+    // Warm, nostalgic study-piano progression: Fmaj7 -> G6 -> Em7 -> Am9
+    bars: [
+      { bass: -16, pad: [-4, 0], arp: [-9, -4, 0, 7] },
+      { bass: -14, pad: [-2, 2], arp: [-7, -2, 2, 7] },
+      { bass: -17, pad: [-5, -2], arp: [-10, -5, -2, 5] },
+      { bass: -12, pad: [-5, 3], arp: [-5, 0, 3, 5] },
+      { bass: -16, pad: [-4, 0], arp: [-9, 0, 3, 7] },
+      { bass: -14, pad: [-2, 2], arp: [-7, 2, 5, 7] },
+      { bass: -17, pad: [-5, -2], arp: [-10, -2, 2, 3] },
+      { bass: -12, pad: [-5, 0], arp: [-5, -2, 0] }
+    ]
   },
   '528': {
-    label: '528 Hz · focus ambient',
-    // C5 = 528 Hz; warm Cadd9 -> G6 -> Am7 -> Fmaj7
+    label: '528 Hz · deep flow',
     refHz: 528,
-    refSemi: 3, // C5 relative to A4
-    chords: [
-      { pad: [-21, -14], melody: [-9, -5, -2, 3, 5, 7] },  // Cadd9
-      { pad: [-14, -7], melody: [-7, -2, 2, 5, 7, 10] },   // G6
-      { pad: [-12, -5], melody: [-5, 0, 3, 7, 10, 12] },   // Am7
-      { pad: [-16, -9], melody: [-4, 0, 3, 8, 10, 12] }    // Fmaj7
-    ],
-    cutoff: 1650
+    refSemi: 3, // C5 = 528 Hz
+    bpm: 58,
+    cutoff: 920,
+    // Clear, serene flow progression: Cmaj9 -> Am9 -> Fmaj7 -> G6
+    bars: [
+      { bass: -21, pad: [-9, -2], arp: [-9, -5, -2, 5] },
+      { bass: -12, pad: [-5, 3], arp: [-5, 0, 3, 7] },
+      { bass: -16, pad: [-4, 0], arp: [-9, -4, 0, 3] },
+      { bass: -14, pad: [-2, 2], arp: [-7, -2, 2] },
+      { bass: -21, pad: [-5, -2], arp: [-5, -2, 2, 3] },
+      { bass: -12, pad: [-9, 0], arp: [-9, -5, 0, 7] },
+      { bass: -16, pad: [-4, 3], arp: [-4, 0, 3, 5] },
+      { bass: -14, pad: [-2, 2], arp: [-2, 2, 3] }
+    ]
   }
 };
 let calmMode = 'off';
@@ -1163,13 +1173,18 @@ function clearCalmTimers() {
   calmTimers.forEach(id => clearTimeout(id));
   calmTimers = [];
 }
-function createCalmReverbBuffer(ctx, duration = 3.2, decay = 2.4) {
+function createCalmReverbBuffer(ctx, duration = 3.8, decay = 2.6) {
   const length = Math.floor(ctx.sampleRate * duration);
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  let last = 0;
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
+    last = 0;
     for (let i = 0; i < length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+      // One-pole smoothed noise gives a warm, velvet hall tail instead of bright fizz
+      const white = (Math.random() * 2 - 1);
+      last = last * 0.72 + white * 0.28;
+      data[i] = last * Math.pow(1 - i / length, decay);
     }
   }
   return buffer;
@@ -1183,11 +1198,11 @@ function ensureCalmBus() {
     calmMaster = calmCtx.createGain();
     calmMaster.gain.setValueAtTime(0.0001, calmCtx.currentTime);
     calmDry = calmCtx.createGain();
-    calmDry.gain.setValueAtTime(0.62, calmCtx.currentTime);
+    calmDry.gain.setValueAtTime(0.58, calmCtx.currentTime);
     calmWet = calmCtx.createGain();
-    calmWet.gain.setValueAtTime(0.48, calmCtx.currentTime);
+    calmWet.gain.setValueAtTime(0.56, calmCtx.currentTime);
     calmReverb = calmCtx.createConvolver();
-    calmReverb.buffer = createCalmReverbBuffer(calmCtx, 3.2, 2.5);
+    calmReverb.buffer = createCalmReverbBuffer(calmCtx, 3.8, 2.6);
     calmDry.connect(calmMaster);
     calmReverb.connect(calmWet);
     calmWet.connect(calmMaster);
@@ -1195,33 +1210,41 @@ function ensureCalmBus() {
   }
   return calmCtx;
 }
-function playCalmTone(freq, { duration = 4.2, attack = 0.14, gain = 0.08, type = 'sine', cutoff = 1400, pan = 0, overtone = 0.18 }) {
+// Warm felt-piano / electric Rhodes tone
+function playCalmTone(freq, { duration = 3.6, attack = 0.045, gain = 0.08, cutoff = 840, pan = 0, overtone = 0.13, detune = 0 }) {
   if (!calmCtx || !calmDry || !calmReverb) return;
   const ctx = calmCtx;
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();
   const osc2 = ctx.createOscillator();
+  const felt = ctx.createOscillator();
   const osc2Gain = ctx.createGain();
+  const feltGain = ctx.createGain();
   const filter = ctx.createBiquadFilter();
   const env = ctx.createGain();
 
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq + detune, now);
   osc2.type = 'sine';
-  osc2.frequency.setValueAtTime(freq * 2, now);
+  osc2.frequency.setValueAtTime((freq + detune) * 2, now);
   osc2Gain.gain.setValueAtTime(overtone, now);
+  felt.type = 'triangle';
+  felt.frequency.setValueAtTime(freq, now);
+  feltGain.gain.setValueAtTime(0.06, now);
+  feltGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
 
   filter.type = 'lowpass';
   filter.frequency.setValueAtTime(cutoff, now);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(260, cutoff * 0.42), now + duration);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(240, cutoff * 0.34), now + duration);
+  filter.Q.setValueAtTime(0.5, now);
 
   env.gain.setValueAtTime(0.0001, now);
   env.gain.linearRampToValueAtTime(gain, now + attack);
   env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   osc.connect(filter);
-  osc2.connect(osc2Gain);
-  osc2Gain.connect(filter);
+  osc2.connect(osc2Gain); osc2Gain.connect(filter);
+  felt.connect(feltGain); feltGain.connect(filter);
   filter.connect(env);
 
   let tail = env;
@@ -1235,12 +1258,16 @@ function playCalmTone(freq, { duration = 4.2, attack = 0.14, gain = 0.08, type =
   tail.connect(calmReverb);
 
   osc.onended = () => {
-    try { osc.disconnect(); osc2.disconnect(); osc2Gain.disconnect(); filter.disconnect(); env.disconnect(); if (tail !== env) tail.disconnect(); } catch (e) {}
+    try {
+      osc.disconnect(); osc2.disconnect(); felt.disconnect();
+      osc2Gain.disconnect(); feltGain.disconnect();
+      filter.disconnect(); env.disconnect();
+      if (tail !== env) tail.disconnect();
+    } catch (e) {}
   };
-  osc.start(now);
-  osc2.start(now);
-  osc.stop(now + duration + 0.12);
-  osc2.stop(now + duration + 0.12);
+  osc.start(now); osc2.start(now); felt.start(now);
+  const stopAt = now + duration + 0.14;
+  osc.stop(stopAt); osc2.stop(stopAt); felt.stop(stopAt);
 }
 function stopCalmAudio() {
   calmRunId++;
@@ -1264,61 +1291,56 @@ function startCalmAudio(mode) {
   const now = ctx.currentTime;
   calmMaster.gain.cancelScheduledValues(now);
   calmMaster.gain.setValueAtTime(Math.max(0.0001, calmMaster.gain.value), now);
-  calmMaster.gain.exponentialRampToValueAtTime(0.32, now + 1.2);
+  calmMaster.gain.exponentialRampToValueAtTime(0.36, now + 1.0);
 
-  let chordIndex = 0;
-  let lastMelodyNote = null;
+  const beatMs = Math.round(60000 / preset.bpm);
+  const barMs = beatMs * 4;
+  let barIndex = 0;
 
-  function scheduleChord() {
+  function scheduleBar() {
     if (runId !== calmRunId || calmMode === 'off') return;
-    const chord = preset.chords[chordIndex % preset.chords.length];
-    chordIndex++;
+    const bar = preset.bars[barIndex % preset.bars.length];
+    barIndex++;
 
-    // Gentle fading chord swell (NOT continuous — breathes in and fades completely away)
-    chord.pad.forEach((semi, idx) => {
-      const freq = calmNoteFreq(preset, semi);
-      playCalmTone(freq, {
-        duration: 7.4 + idx * 0.5,
-        attack: 2.2,
-        gain: idx === 0 ? 0.052 : 0.036,
-        type: 'sine',
+    // Warm, wide stereo bass & fading chord cushion (swells and breathes out smoothly)
+    const bassFreq = calmNoteFreq(preset, bar.bass);
+    playCalmTone(bassFreq, { duration: (barMs / 1000) * 1.15, attack: 0.7, gain: 0.068, cutoff: 340, pan: -0.18, overtone: 0.05, detune: -0.4 });
+    playCalmTone(bassFreq, { duration: (barMs / 1000) * 1.15, attack: 0.75, gain: 0.052, cutoff: 320, pan: 0.18, overtone: 0.04, detune: 0.4 });
+    bar.pad.forEach((semi, idx) => {
+      playCalmTone(calmNoteFreq(preset, semi), {
+        duration: (barMs / 1000) * 1.12,
+        attack: 1.1,
+        gain: 0.028,
         cutoff: 520,
-        pan: idx === 0 ? -0.35 : 0.35,
-        overtone: 0.08
+        pan: idx === 0 ? -0.42 : 0.42,
+        overtone: 0.03,
+        detune: idx === 0 ? -0.5 : 0.5
       });
     });
 
-    // Sparse delicate piano/chime phrase with real quiet gaps
-    const noteCount = 2 + Math.floor(Math.random() * 2); // 2 or 3 gentle notes per chord
-    let offsetMs = 950 + Math.floor(Math.random() * 650);
-    for (let i = 0; i < noteCount; i++) {
-      const choices = chord.melody.filter(n => n !== lastMelodyNote);
-      const semi = choices[Math.floor(Math.random() * choices.length)] ?? chord.melody[0];
-      lastMelodyNote = semi;
-      const pan = (Math.random() * 1.1) - 0.55;
-      const delay = offsetMs;
-      const noteTimer = setTimeout(() => {
+    // Gentle, flowing felt-piano arpeggio (steady calm heartbeat — leaves breath at bar end)
+    bar.arp.forEach((semi, beat) => {
+      const delay = beat * beatMs + (beat === 0 ? 12 : Math.floor((Math.random() - 0.5) * 28));
+      const pan = -0.32 + (beat % 4) * 0.21;
+      const isLead = beat === bar.arp.length - 1;
+      const timer = setTimeout(() => {
         if (runId !== calmRunId || calmMode === 'off') return;
         playCalmTone(calmNoteFreq(preset, semi), {
-          duration: 3.4 + Math.random() * 1.6,
-          attack: 0.09 + Math.random() * 0.08,
-          gain: 0.075 + Math.random() * 0.03,
-          type: 'triangle',
-          cutoff: preset.cutoff,
+          duration: (beatMs / 1000) * (isLead ? 3.4 : 2.5),
+          attack: 0.04 + (beat === 0 ? 0.02 : 0),
+          gain: isLead ? 0.095 : beat === 0 ? 0.088 : 0.072,
+          cutoff: preset.cutoff + (isLead ? 120 : 0),
           pan,
-          overtone: 0.14
+          overtone: isLead ? 0.16 : 0.11
         });
-      }, delay);
-      calmTimers.push(noteTimer);
-      offsetMs += 1700 + Math.floor(Math.random() * 1500);
-    }
+      }, Math.max(0, delay));
+      calmTimers.push(timer);
+    });
 
-    // Real calm stillness before the next chord arrives (~10.5s – 13s total phrase)
-    const nextChordMs = Math.max(10200, offsetMs + 1800 + Math.floor(Math.random() * 1600));
-    calmTimers.push(setTimeout(scheduleChord, nextChordMs));
+    calmTimers.push(setTimeout(scheduleBar, barMs));
   }
 
-  scheduleChord();
+  scheduleBar();
 }
 function updateSoundButton() {
   const button = $('#soundButton');
