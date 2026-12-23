@@ -96,11 +96,20 @@ const roughHoursBySubject = {
 
 let today = new Date();
 let isoToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-const storedTasks = JSON.parse(localStorage.getItem('pulseTasks') || 'null');
+function safeJsonParse(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (error) {
+    console.warn(`Ignoring corrupted localStorage key "${key}".`, error);
+    return fallback;
+  }
+}
+const storedTasks = safeJsonParse('pulseTasks', null);
 const oldDemoIds = new Set([1, 2, 3, 4, 5]);
 const legacyTasks = Array.isArray(storedTasks) ? storedTasks.filter(task => !oldDemoIds.has(task.id)) : [];
-const legacyChapterState = localStorage.getItem('pulseSyllabusVersion') === syllabusVersion ? JSON.parse(localStorage.getItem('pulseSyllabus') || '{}') : {};
-const storedProfiles = JSON.parse(localStorage.getItem('pulseProfiles') || 'null');
+const legacyChapterState = localStorage.getItem('pulseSyllabusVersion') === syllabusVersion ? safeJsonParse('pulseSyllabus', {}) : {};
+const storedProfiles = safeJsonParse('pulseProfiles', null);
 let profiles = Array.isArray(storedProfiles) && storedProfiles.length ? storedProfiles : [{ id: 'aspirant-1', name: 'You', tasks: legacyTasks, chapterState: legacyChapterState, scheduleStartedAt: isoToday }];
 let activeProfileId = localStorage.getItem('pulseActiveProfile') || profiles[0].id;
 let tasks = [];
@@ -141,7 +150,7 @@ let currentFilter = 'all';
 let currentSyllabusFilter = 'all';
 let authMode = hasRegisteredProfile() ? 'login' : 'register';
 let planSettings = settingsFor(null);
-const storedNotes = JSON.parse(localStorage.getItem('pulseNotes') || 'null');
+const storedNotes = safeJsonParse('pulseNotes', null);
 let notes = Array.isArray(storedNotes) ? storedNotes : [];
 let activeNoteId = null;
 let notesUnsub = null;
@@ -233,7 +242,7 @@ function mergeProfiles(local, remote) {
     const previous = mergedState[id] || {};
     const topics = { ...(previous.topics || {}) };
     Object.entries(state.topics || {}).forEach(([index, done]) => { topics[index] = Boolean(topics[index] || done); });
-    mergedState[id] = { complete: Boolean(state.complete || previous.complete), topics, pyqs: Boolean(state.pyqs || previous.pyqs) };
+    mergedState[id] = { complete: Boolean(state.complete || previous.complete), completedAt: state.completedAt || previous.completedAt || null, topics, pyqs: Boolean(state.pyqs || previous.pyqs) };
   });
   return { tasks: mergedTasks, chapterState: mergedState };
 }
@@ -295,6 +304,7 @@ async function refreshCloudProfiles() {
         current.tasks = tasks;
         current.chapterState = chapterState;
         current.settings = planSettings;
+        current.routeReplanAt = Math.max(Number(current.routeReplanAt) || 0, Number(active.routeReplanAt) || 0);
         current.rev = active.rev;
       } else profiles.push(active);
     }
@@ -330,7 +340,11 @@ function updateGreeting() {
   $('#greetingCopy').textContent = copy;
 }
 function currentStreak() { const doneDates = new Set(tasks.filter(task => task.done).map(task => task.date)); let streak = 0; const cursor = new Date(`${isoToday}T12:00:00`); while (doneDates.has(new Date(cursor.getTime() - cursor.getTimezoneOffset() * 60000).toISOString().slice(0, 10))) { streak++; cursor.setDate(cursor.getDate() - 1); } return streak; }
-const stateFor = (id) => chapterState[id] || { complete: false, topics: {}, pyqs: false };
+const stateFor = (id) => {
+  const raw = chapterState[id];
+  if (!raw || typeof raw !== 'object') return { complete: false, topics: {}, pyqs: false };
+  return { ...raw, topics: raw.topics && typeof raw.topics === 'object' ? raw.topics : {} };
+};
 const completedChapters = () => chapters.filter(chapter => stateFor(chapter.id).complete);
 const remainingChapters = () => chapters.filter(chapter => !stateFor(chapter.id).complete);
 const subjectPercent = (subject) => { const list = chapters.filter(chapter => chapter.subject === subject); return list.length ? Math.round(list.filter(chapter => stateFor(chapter.id).complete).length / list.length * 100) : 0; };
@@ -411,7 +425,7 @@ async function handleAuth(event) {
 }
 
 function render() {
-  ensureAutomaticSchedule();
+  if (!document.body.classList.contains('auth-locked')) ensureAutomaticSchedule();
   const weekDates = new Set(Array.from({ length: 7 }, (_, index) => {
     const date = new Date(today);
     date.setDate(today.getDate() - (6 - index));
@@ -486,20 +500,38 @@ function renderProgress() {
 function renderSyllabus() {
   const completed = completedChapters().length;
   $('#syllabusProgressText').textContent = `${completed} / ${chapters.length} complete`;
+  const openIds = new Set($$('[data-chapter-card][open]').map(card => card.dataset.chapterCard));
   const filtered = currentSyllabusFilter === 'all' ? chapters : chapters.filter(chapter => chapter.subject === currentSyllabusFilter);
   $('#syllabusChecklist').innerHTML = filtered.map((chapter, index) => {
     const state = stateFor(chapter.id);
-    const topicCount = chapter.topics.filter((_, topicIndex) => state.topics[topicIndex]).length;
-    return `<details class="chapter-card ${state.complete ? 'is-complete' : ''}" data-chapter-card="${chapter.id}"><summary><span class="chapter-number">${String(index + 1).padStart(2, '0')}</span><span class="chapter-heading"><strong>${escapeHtml(chapter.title)}</strong><small>${chapter.class} · ${chapter.subject}</small></span><span class="chapter-meta">~${chapter.hours}h first pass<br>${topicCount}/${chapter.topics.length} · ${state.pyqs ? 'PYQs ✓' : 'PYQs —'}</span><span class="summary-mark">${state.complete ? '✓' : '+'}</span></summary><div class="chapter-body"><p class="chapter-time">Rough average: <strong>~${chapter.hours} focused hours</strong> for a first pass with notes and examples.</p><label class="chapter-complete"><input type="checkbox" data-chapter-complete="${chapter.id}" ${state.complete ? 'checked' : ''} /> Mark chapter complete</label><p class="topic-label">TOPICS</p><div class="topic-list">${chapter.topics.map((topic, topicIndex) => `<label class="topic-row"><input type="checkbox" data-topic-chapter="${chapter.id}" data-topic-index="${topicIndex}" ${state.topics[topicIndex] ? 'checked' : ''} /><span>${escapeHtml(topic)}</span></label>`).join('')}</div><label class="pyq-row"><input type="checkbox" data-pyq="${chapter.id}" ${state.pyqs ? 'checked' : ''} /><span>PYQs completed for this chapter</span></label></div></details>`;
+    const topicCount = chapter.topics.filter((_, topicIndex) => state.topics?.[topicIndex]).length;
+    return `<details class="chapter-card ${state.complete ? 'is-complete' : ''}" data-chapter-card="${chapter.id}"><summary><span class="chapter-number">${String(index + 1).padStart(2, '0')}</span><span class="chapter-heading"><strong>${escapeHtml(chapter.title)}</strong><small>${chapter.class} · ${chapter.subject}</small></span><span class="chapter-meta">~${chapter.hours}h first pass<br>${topicCount}/${chapter.topics.length} · ${state.pyqs ? 'PYQs ✓' : 'PYQs —'}</span><span class="summary-mark">${state.complete ? '✓' : '+'}</span></summary><div class="chapter-body"><p class="chapter-time">Rough average: <strong>~${chapter.hours} focused hours</strong> for a first pass with notes and examples.</p><label class="chapter-complete"><input type="checkbox" data-chapter-complete="${chapter.id}" ${state.complete ? 'checked' : ''} /> Mark chapter complete</label><p class="topic-label">TOPICS</p><div class="topic-list">${chapter.topics.map((topic, topicIndex) => `<label class="topic-row"><input type="checkbox" data-topic-chapter="${chapter.id}" data-topic-index="${topicIndex}" ${state.topics?.[topicIndex] ? 'checked' : ''} /><span>${escapeHtml(topic)}</span></label>`).join('')}</div><label class="pyq-row"><input type="checkbox" data-pyq="${chapter.id}" ${state.pyqs ? 'checked' : ''} /><span>PYQs completed for this chapter</span></label></div></details>`;
   }).join('');
-  const openIds = new Set($$('[data-chapter-card][open]').map(card => card.dataset.chapterCard));
   $$('[data-chapter-card]').forEach(card => { if (openIds.has(card.dataset.chapterCard)) card.open = true; });
   $$('[data-chapter-complete]').forEach(input => input.addEventListener('change', () => { updateChapter(input.dataset.chapterComplete, { complete: input.checked }); }));
   $$('[data-pyq]').forEach(input => input.addEventListener('change', () => { updateChapter(input.dataset.pyq, { pyqs: input.checked }); }));
   $$('[data-topic-chapter]').forEach(input => input.addEventListener('change', () => { const state = stateFor(input.dataset.topicChapter); updateChapter(input.dataset.topicChapter, { topics: { ...state.topics, [input.dataset.topicIndex]: input.checked } }); }));
   renderEstimate();
 }
-function updateChapter(id, patch) { const next = { ...stateFor(id), ...patch }; if (Object.prototype.hasOwnProperty.call(patch, 'complete')) next.completedAt = patch.complete ? isoToday : null; chapterState[id] = next; saveSyllabus(); render(); const card = document.querySelector(`[data-chapter-card="${id}"]`); if (card) card.open = true; }
+function updateChapter(id, patch) {
+  const prev = stateFor(id);
+  const next = { ...prev, ...patch, topics: { ...(patch.topics || prev.topics) } };
+  if (Object.prototype.hasOwnProperty.call(patch, 'complete')) {
+    next.completedAt = patch.complete ? isoToday : null;
+  } else {
+    const chapter = chapters.find(item => item.id === id);
+    if (chapter) {
+      const allDone = chapter.topics.every((_, index) => next.topics?.[index]) && Boolean(next.pyqs);
+      next.complete = allDone;
+      next.completedAt = allDone ? (prev.completedAt || isoToday) : null;
+    }
+  }
+  chapterState[id] = next;
+  saveSyllabus();
+  render();
+  const card = document.querySelector(`[data-chapter-card="${id}"]`);
+  if (card) card.open = true;
+}
 function renderEstimate() {
   const left = remainingChapters().length;
   const info = projectedFinishInfo();
@@ -1049,7 +1081,13 @@ function addProfile() { showAuth('register'); }
 function openTaskDialog() { $('#taskDate').value = isoToday; $('#taskDialog').showModal(); $('#taskTitle').focus(); }
 ['#addTaskButton', '#addTaskButtonBottom', '#addTaskButtonPlan'].forEach(id => $(id).addEventListener('click', openTaskDialog));
 $('#closeDialog').addEventListener('click', () => $('#taskDialog').close());
-$('#taskForm').addEventListener('submit', (event) => { event.preventDefault(); tasks.push({ id: Date.now(), title: $('#taskTitle').value.trim(), subject: $('#taskSubject').value, duration: Number($('#taskDuration').value), date: $('#taskDate').value, done: false, system: false }); save(); $('#taskForm').reset(); $('#taskDialog').close(); render(); });
+$('#taskForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const title = $('#taskTitle').value.trim();
+  if (!title) { $('#taskTitle').focus(); return; }
+  tasks.push({ id: Date.now(), title, subject: $('#taskSubject').value, duration: Number($('#taskDuration').value), date: $('#taskDate').value, done: false, system: false });
+  save(); $('#taskForm').reset(); $('#taskDialog').close(); render();
+});
 function applyActiveView() {
   const stored = localStorage.getItem('pulseActiveView') || 'dashboard';
   const view = ['dashboard', 'plan', 'syllabus', 'progress', 'aspirants', 'notes'].includes(stored) ? stored : 'dashboard';
@@ -1073,7 +1111,12 @@ $$('[data-syllabus-filter]').forEach(button => button.addEventListener('click', 
 $('#addUserButtonPage').addEventListener('click', addProfile);
 $('#authForm').addEventListener('submit', handleAuth);
 $('#authSwitch').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
-$('#logoutButton').addEventListener('click', async () => { if (cloudEnabled && auth.currentUser) { try { await auth.signOut(); } catch (error) { console.warn('Sign out failed.', error); } } localStorage.removeItem('pulseAuthId'); showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register'); });
+$('#logoutButton').addEventListener('click', async () => {
+  ['#settingsDialog', '#noteDialog', '#taskDialog'].forEach(sel => { const dlg = $(sel); if (dlg?.open) dlg.close(); });
+  if (cloudEnabled && auth.currentUser) { try { await auth.signOut(); } catch (error) { console.warn('Sign out failed.', error); } }
+  localStorage.removeItem('pulseAuthId');
+  showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register');
+});
 $('#refreshLeaderboardButton').addEventListener('click', () => refreshCloudProfiles());
 
 function updateTimer() { const minutes = Math.floor(timerSeconds / 60); const seconds = timerSeconds % 60; $('#timerDisplay').textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`; }
@@ -1088,6 +1131,7 @@ function setCountdownUnit(selector, value) { const element = $(selector); if (el
 function setExamDate() { const value = prompt('Enter your NEET exam date (YYYY-MM-DD):', examDate); if (value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00`).getTime())) { examDate = value; hasCustomExamDate = true; localStorage.setItem('pulseExamDate', examDate); render(); } }
 $('#setDateButton').addEventListener('click', setExamDate);
 $('#daysLeft').addEventListener('click', setExamDate);
+let refreshBtnTimer = null;
 $('#addDailyPlanButton').addEventListener('click', () => {
   const result = refreshAutomaticRoute(true);
   render();
@@ -1097,7 +1141,8 @@ $('#addDailyPlanButton').addEventListener('click', () => {
       ? 'Rest day — route cleared ✓'
       : 'Plan refreshed ✓';
   $('#addDailyPlanButton').textContent = label;
-  setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 2200);
+  clearTimeout(refreshBtnTimer);
+  refreshBtnTimer = setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 2200);
 });
 $('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspirant’s tasks, chapter checklist, goals, and progress?')) { tasks = []; chapterState = {}; scheduleStartedAt = isoToday; persistProfiles(); render(); } });
 function applyTheme() {
@@ -1443,8 +1488,8 @@ async function saveNote() {
   const id = activeNoteId || `note-${Date.now()}`;
   const note = { id, title, html, author: profiles.find(item => item.id === activeProfileId)?.name || 'Aspirant', authorId: auth?.currentUser?.uid || null, updatedAt: Date.now() };
   if (cloudEnabled) {
-    try { await db.collection('notes').doc(id).set(note); noteStatus('Saved and shared.'); }
-    catch (error) { console.warn('Notes save failed.', error); noteStatus('Saved here — sharing unavailable.'); }
+    try { await db.collection('notes').doc(id).set(note); notesPendingShare = notesPendingShare.filter(item => item !== id); noteStatus('Saved and shared.'); }
+    catch (error) { console.warn('Notes save failed.', error); if (!notesPendingShare.includes(id)) notesPendingShare.push(id); noteStatus('Saved here — will retry sharing.'); }
   } else noteStatus('Saved in this browser.');
   const index = notes.findIndex(item => item.id === id);
   if (index >= 0) notes[index] = note; else notes.push(note);
@@ -1649,6 +1694,7 @@ $('#deleteAccountButton').addEventListener('click', async () => {
     tasks = []; chapterState = {};
     localStorage.setItem('pulseProfiles', JSON.stringify(profiles));
     localStorage.removeItem('pulseAuthId');
+    localStorage.removeItem('pulseActiveProfile');
     $('#settingsDialog').close();
     showAuth(cloudEnabled || hasRegisteredProfile() ? 'login' : 'register');
     render();
