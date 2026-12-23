@@ -1,6 +1,7 @@
 const defaultExamDate = '2027-05-02';
 const defaultSyllabusTargetDate = '2027-02-01';
 const syllabusVersion = 'chapters-v2';
+const scheduleVersion = 6;
 const chapters = [
   { id: 'phy-01', subject: 'Physics', class: 'Class 11', title: 'Units and Measurements', topics: ['Units, dimensions and dimensional analysis', 'Significant figures and errors', 'Measurements and instruments'] },
   { id: 'phy-02', subject: 'Physics', class: 'Class 11', title: 'Motion in a Straight Line', topics: ['Position, path length and displacement', 'Velocity, acceleration and graphs', 'Equations of uniformly accelerated motion'] },
@@ -216,6 +217,7 @@ function mergeProfiles(local, remote) {
   const systemSignatures = new Set(mergedTasks.filter(task => task.system).map(systemTaskSignature));
   (remote.tasks || []).forEach(task => {
     if (known.has(String(task.id))) return;
+    if (task.system && task.date === isoToday && !task.carried && !task.done && task.sv !== scheduleVersion) return;
     if (task.system) {
       const signature = systemTaskSignature(task);
       if (systemSignatures.has(signature)) return;
@@ -642,7 +644,8 @@ function renderThreeDayRoute() {
           if (usedMinutes >= capacityMinutes) { exhaustedDay = true; break; }
         }
         if (exhaustedDay) break;
-        route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours());
+        const remainingBudgetHours = Math.max(0.5, (capacityMinutes - usedMinutes) / 60);
+        route = buildDailyRoute(orderedRemainingChapters(), remainingBudgetHours);
       }
       dayTasks.push(projectedDay);
     }
@@ -658,7 +661,9 @@ function renderThreeDayRoute() {
       return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>Rest day</strong><small>No automatic blocks scheduled</small></div><span class="sprint-status">${statusLabel}</span></div>`;
     }
     const titles = route.map(item => item.title);
-    const detail = route.length ? `${route.length} planned block${route.length === 1 ? '' : 's'} · topics before chapter PYQs` : (dayIndex === 0 && !remainingChapters().length ? 'Syllabus complete' : 'No first-pass blocks projected');
+    const totalMins = route.reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
+    const timeNote = totalMins ? ` · ${formatDuration(totalMins)}` : '';
+    const detail = route.length ? `${route.length} planned block${route.length === 1 ? '' : 's'}${timeNote} · topics before chapter PYQs` : (dayIndex === 0 && !remainingChapters().length ? 'Syllabus complete' : 'No first-pass blocks projected');
     return `<div class="sprint-day"><span class="sprint-day-label">${dayLabel}</span><div><strong>${titles.length ? titles.map(escapeHtml).join(' · ') : 'Revision & PYQs'}</strong><small>${detail}</small></div><span class="sprint-status">${statusLabel}</span></div>`;
   }).join('');
   $('#threeDayRoute').innerHTML = rows;
@@ -794,7 +799,7 @@ function ensureAutomaticSchedule(forceFreshRoute = false) {
   let replacedStaleFresh = false;
   tasks.forEach(task => {
     if (task.system && !task.taskKind) { task.archived = true; changed = true; }
-    if (task.system && task.date === isoToday && !task.carried && task.sv !== 6 && !task.done) { task.archived = true; changed = true; replacedStaleFresh = true; }
+    if (task.system && task.date === isoToday && !task.carried && task.sv !== scheduleVersion && !task.done) { task.archived = true; changed = true; replacedStaleFresh = true; }
     if (task.system && task.taskKind === 'pyq' && task.chapterId) {
       const chapter = chapters.find(item => item.id === task.chapterId);
       if (chapter && !stateFor(chapter.id).complete && chapterTopicIndexes(chapter).length) {
@@ -817,7 +822,7 @@ function ensureAutomaticSchedule(forceFreshRoute = false) {
     while (usedIds.has(`system-${nextId}`)) nextId++;
     const route = buildDailyRoute(orderedRemainingChapters(), dailyCapacityHours(), new Set(), false)
       .filter(item => !todaySystems.some(task => task.chapterId === item.chapter.id && task.taskKind === item.kind && String(task.topicIndex ?? '') === String(item.topicIndex ?? '')));
-    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: 6 }));
+    route.forEach((item, index) => tasks.push({ id: `system-${nextId}-${index}`, title: item.title, subject: item.chapter.subject, duration: item.duration, date: isoToday, done: false, system: true, locked: true, chapterId: item.chapter.id, taskKind: item.kind, topicIndex: item.topicIndex ?? null, carried: false, sv: scheduleVersion }));
     if (route.length) changed = true;
   }
   if (changed) persistProfiles();
