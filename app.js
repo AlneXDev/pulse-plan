@@ -208,16 +208,18 @@ function setSyncStatus(status, label) {
 function hasRegisteredProfile() { return profiles.some(profile => profile.secret || profile.secretHash); }
 function secretHash(value) { const text = String(value); let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return (hash >>> 0).toString(36); }
 function profileDocId(name, secret) { return `aspirant_${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${secretHash(secret)}`; }
-function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, scheduleStartedAt: doc.scheduleStartedAt || isoToday }; }
+function toLocalProfile(doc) { return { id: doc.id, name: doc.name, secretHash: doc.secretHash, tasks: Array.isArray(doc.tasks) ? doc.tasks : [], chapterState: doc.chapterState || {}, scheduleStartedAt: doc.scheduleStartedAt || isoToday, routeReplanAt: Number(doc.routeReplanAt) || 0 }; }
 function upsertProfile(profile) { const index = profiles.findIndex(item => item.id === profile.id); if (index >= 0) profiles[index] = { ...profiles[index], ...profile }; else profiles.push(profile); }
 function systemTaskSignature(task) { return `${task.date}|${task.chapterId || ''}|${task.taskKind || ''}|${task.topicIndex ?? ''}`; }
 function mergeProfiles(local, remote) {
   const mergedTasks = [...(local.tasks || [])];
   const known = new Set(mergedTasks.map(task => String(task.id)));
   const systemSignatures = new Set(mergedTasks.filter(task => task.system).map(systemTaskSignature));
+  const localReplanned = Number(local.routeReplanAt) > Number(remote.routeReplanAt || 0);
   (remote.tasks || []).forEach(task => {
     if (known.has(String(task.id))) return;
     if (task.system && task.date === isoToday && !task.carried && !task.done && task.sv !== scheduleVersion) return;
+    if (localReplanned && task.system && task.date === isoToday && !task.done) return;
     if (task.system) {
       const signature = systemTaskSignature(task);
       if (systemSignatures.has(signature)) return;
@@ -254,6 +256,7 @@ async function flushCloudSave(id) {
         chapterState: profile.chapterState || {},
         settings: profile.settings || planSettings,
         scheduleStartedAt: profile.scheduleStartedAt || isoToday,
+        routeReplanAt: Number(profile.routeReplanAt) || 0,
         rev: remoteRev + 1,
         updatedAt: Date.now()
       };
@@ -827,11 +830,26 @@ function ensureAutomaticSchedule(forceFreshRoute = false) {
   }
   if (changed) persistProfiles();
 }
-function refreshAutomaticRoute() {
-  const hasPendingCarryover = tasks.some(task => task.system && task.date === isoToday && task.carried && !task.done);
+function refreshAutomaticRoute(includeCarryover = false) {
+  const todaySystemsBefore = tasks.filter(task => task.system && task.date === isoToday);
+  const allTodayDone = todaySystemsBefore.length > 0 && todaySystemsBefore.every(task => task.done);
+  const hasPendingCarryover = todaySystemsBefore.some(task => task.carried && !task.done);
+  if (allTodayDone) {
+    persistProfiles();
+    return { status: 'complete', clearedCarryover: false };
+  }
+  if (includeCarryover) {
+    tasks = tasks.filter(task => !(task.system && task.date === isoToday && !task.done));
+    const profile = profiles.find(item => item.id === activeProfileId);
+    if (profile) profile.routeReplanAt = Date.now();
+    ensureAutomaticSchedule(true);
+    persistProfiles();
+    return { status: isRestDay() ? 'rest' : 'replanned', clearedCarryover: hasPendingCarryover };
+  }
   if (!hasPendingCarryover) tasks = tasks.filter(task => !(task.system && task.date === isoToday && !task.carried && !task.done));
   ensureAutomaticSchedule(!hasPendingCarryover);
   persistProfiles();
+  return { status: hasPendingCarryover ? 'carryover' : 'replanned', clearedCarryover: false };
 }
 function renderGoalAndPace() {
   const banner = $('#paceBanner');
@@ -986,7 +1004,17 @@ function setCountdownUnit(selector, value) { const element = $(selector); if (el
 function setExamDate() { const value = prompt('Enter your NEET exam date (YYYY-MM-DD):', examDate); if (value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00`).getTime())) { examDate = value; hasCustomExamDate = true; localStorage.setItem('pulseExamDate', examDate); render(); } }
 $('#setDateButton').addEventListener('click', setExamDate);
 $('#daysLeft').addEventListener('click', setExamDate);
-$('#addDailyPlanButton').addEventListener('click', () => { refreshAutomaticRoute(); render(); $('#addDailyPlanButton').textContent = 'Automatic route refreshed ✓'; setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 1800); });
+$('#addDailyPlanButton').addEventListener('click', () => {
+  const result = refreshAutomaticRoute(true);
+  render();
+  const label = result.status === 'complete'
+    ? 'Today’s target is already complete ✓'
+    : result.status === 'rest'
+      ? 'Rest day — route cleared ✓'
+      : 'Plan refreshed ✓';
+  $('#addDailyPlanButton').textContent = label;
+  setTimeout(() => { $('#addDailyPlanButton').textContent = 'Refresh automatic route'; }, 2200);
+});
 $('#resetButton').addEventListener('click', () => { if (confirm('Reset this aspirant’s tasks, chapter checklist, goals, and progress?')) { tasks = []; chapterState = {}; scheduleStartedAt = isoToday; persistProfiles(); render(); } });
 function applyTheme() {
   const hour = new Date().getHours();
